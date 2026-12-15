@@ -8,6 +8,8 @@ et mise à jour automatique à l'ouverture). Ce dépôt ne contient aucune donn�
 
 - Sources, thèmes et classement : `js/veille.js`
 - Collecte : `node outils/veille.js` (Node 18+)
+- Presse sur les copropriétés gérées : la collecte cherche aussi dans Google Actualités l'adresse (rue + commune) de chaque copropriété
+  de l'extrait public du registre (`registre/registre-copros.js`) ; les articles retenus portent le n° d'immatriculation de la copropriété.
 
 ## Registre des copropriétés
 

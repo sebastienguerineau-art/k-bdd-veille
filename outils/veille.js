@@ -77,6 +77,23 @@ async function illustrer(articles, aujourdhui, { max = 250, depuis = 45 } = {}) 
   return { tentes: file.length, images: n };
 }
 
+/** Recherche par adresse de chaque copro de l'extrait du registre (déjà public) : null sans extrait. */
+async function collecterPresseCopros(aujourdhui) {
+  const fichier = path.join(__dirname, "../registre/registre-copros.js");
+  if (!fs.existsSync(fichier)) return null;
+  require(fichier);
+  const sources = V.sourcesCopros((globalThis.K_REGISTRE || {}).copros || []);
+  const articles = []; let echecs = 0;
+  for (const s of sources) {
+    try { articles.push(...V.preparerCopro(await lireSource(s), s, aujourdhui)); } catch (e) { echecs++; }
+    await new Promise((ok) => setTimeout(ok, 700)); // politesse envers Google Actualités
+  }
+  const copros = new Set(articles.map((a) => a.copros[0].immat)).size;
+  console.log(`Presse : ${sources.length} adresse(s) cherchée(s), ${articles.length} article(s) sur ${copros} copro(s)${echecs ? `, ${echecs} recherche(s) en échec` : ""}.`);
+  const ok = echecs < sources.length;
+  return { articles, etat: { id: "presse-copros", nom: `Presse : mes copropriétés (${sources.length} adresses du registre)`, ok, n: articles.length, ...(ok ? {} : { erreur: "aucune recherche abouti" }) } };
+}
+
 async function main() {
   const essai = process.argv.includes("--essai");
   const aujourdhui = new Date().toISOString().slice(0, 10);
@@ -93,6 +110,9 @@ async function main() {
     }
     await new Promise((ok) => setTimeout(ok, 400)); // politesse envers les serveurs
   }
+  // presse : articles qui citent une copro gérée (adresses de l'extrait public du registre, registre/registre-copros.js)
+  const presse = await collecterPresseCopros(aujourdhui);
+  if (presse) { lus.push(...presse.articles); etats.push(presse.etat); }
   const avant = new Set((donnees.articles || []).map((a) => a.id));
   const articles = V.fusionner(donnees.articles || [], lus, { aujourdhui });
   const nouveaux = articles.filter((a) => !avant.has(a.id)).length;
