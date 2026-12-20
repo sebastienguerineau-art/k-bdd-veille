@@ -130,7 +130,7 @@
       <div class="m-filtres"><a class="m-puce ${relancer ? "actif" : ""}" href="${relancer ? "#/relances" : "#/relances?f=relancer"}">${relancer ? `à relancer (${med.a_relancer}) ✕` : `à relancer seulement (${med.a_relancer})`}</a></div>
       <ul class="m-liste" id="m-med">${med.meds.filter((l) => !relancer || l.a_relancer).map((l) => `<li data-texte="${h(U.normaliser(`${l.copro} ${l.nom} ${l.immeuble || ""}`))}">
         <a href="#/copro/${encodeURIComponent(l.copro)}"><span class="m-num">${h(l.copro)}</span><span class="m-txt"><b>${h(l.nom)}</b>
-          <small>MED du ${U.jjmmaaaa(l.derniere_med)}${l.nb_med > 1 ? ` (${l.nb_med}e)` : ""} · il y a ${l.delai_med} j${l.note ? ` · ${h(l.note)}` : ""}</small></span>
+          <small>MED du ${U.jjmmaaaa(l.derniere_med)}${l.nb_med > 1 ? ` (${l.nb_med}e)` : ""} · il y a ${l.delai_med}&nbsp;j${l.note ? ` · ${h(l.note)}` : ""}</small></span>
           <span class="m-montant"><b>${U.euro(l.solde)}</b>${l.a_relancer ? pastille("alerte", "à relancer") : l.recouvrement ? pastille("info", LIB_RECOUVREMENT[l.recouvrement] || l.recouvrement) : ""}</span></a></li>`).join("") || '<li class="m-muted">Aucune mise en demeure à relancer.</li>'}</ul>`;
   };
   const brancherRelances = () => {
@@ -237,7 +237,7 @@
         : ligne("Comptes d'attente", bl.attente.length ? "✓ tous justifiés" : "aucun solde")}` : "";
     // débiteurs mis en demeure de la copro
     const medC = ((M.medASuivre("") || { meds: [] }).meds || []).filter((l) => l.copro === c.numero);
-    const debiteurs = medC.length ? `<ul class="m-liste compacte">${medC.map((l) => `<li><span class="m-txt"><b>${h(l.nom)}</b><small>MED du ${U.jjmmaaaa(l.derniere_med)} · il y a ${l.delai_med} j${l.note ? ` · ${h(l.note)}` : ""}</small></span>
+    const debiteurs = medC.length ? `<ul class="m-liste compacte">${medC.map((l) => `<li><span class="m-txt"><b>${h(l.nom)}</b><small>MED du ${U.jjmmaaaa(l.derniere_med)} · il y a ${l.delai_med}&nbsp;j${l.note ? ` · ${h(l.note)}` : ""}</small></span>
       <span class="m-montant"><b>${U.euro(l.solde)}</b>${l.a_relancer ? pastille("alerte", "à relancer") : l.recouvrement ? pastille("info", LIB_RECOUVREMENT[l.recouvrement] || l.recouvrement) : ""}</span></li>`).join("")}</ul>` : "";
     // états datés en cours et protocoles
     const ed = M.suiviEtatsDates ? M.suiviEtatsDates(auj, (x) => x.copro === c.numero).filter((x) => x.statut !== "envoye") : [];
