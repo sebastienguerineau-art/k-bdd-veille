@@ -99,7 +99,8 @@
       </div>
       <h2 class="m-h2">Prochaines échéances <a class="m-h2-lien" href="#/agenda">Agenda →</a></h2>
       ${ev.length ? `<ul class="m-liste">${ev.slice(0, 8).map((e) => evenement(e, auj, proche)).join("")}</ul>` : '<p class="m-muted">Aucune échéance dans les 30 prochains jours.</p>'}
-      <a class="m-lien-carte" href="#/veille"><span class="m-txt"><b>Veille juridique</b><small>collecte du jour et presse sur vos copros</small></span><span aria-hidden="true">→</span></a>`;
+      <a class="m-lien-carte" href="#/veille"><span class="m-txt"><b>Veille juridique</b><small>collecte du jour et presse sur vos copros</small></span><span aria-hidden="true">→</span></a>
+      <a class="m-lien-carte m-lien-base" href="#/base"><span class="m-txt"><b>Base sur ce téléphone</b><small>${base() && base().charge_le ? `chargée le ${h(String(base().charge_le).slice(0, 16))} · ` : ""}détails, effacement</small></span><span aria-hidden="true">→</span></a>`;
   };
   const evenement = (e, auj = U.aujourdhui(), proche = U.decalerJours(auj, 3)) => `<li><a href="${e.copro ? `#/copro/${encodeURIComponent(e.copro)}` : "#/agenda"}"><span class="m-date ${e.date <= auj ? "urgent" : e.date <= proche ? "proche" : ""}">${U.jjmmaaaa(e.date).slice(0, 5)}</span>
       <span class="m-txt"><b>${e.copro ? `${h(e.copro)} ` : ""}${h(e.titre)}</b>${e.nom ? `<small>${h(e.nom)}</small>` : e.detail ? `<small>${h(e.detail)}</small>` : ""}</span>
@@ -332,21 +333,31 @@
       <label class="m-bouton primaire">${b ? "Recharger depuis OneDrive" : "Charger la base depuis OneDrive"}<input type="file" id="m-fichier" data-charger-base hidden></label>
       <p class="m-aide">Dans la fenêtre qui s'ouvre, choisissez <b>OneDrive</b> puis <b>BASE DE DONNÉES › K-BDD - sauvegarde.json</b>.
         Sur iPhone : « Parcourir » › OneDrive. Sur Android : menu ☰ › OneDrive.</p>
+      <p class="m-aide">Pour recharger depuis n'importe quelle page : touchez la pastille « base du … » en haut à droite.</p>
       <p class="m-aide">Consultation seule : rien n'est modifié ni envoyé. La base reste dans ce téléphone jusqu'à son effacement.</p>
       ${b ? '<button class="m-bouton danger" id="m-effacer">Effacer la base de ce téléphone</button>' : ""}`;
   };
-  /** Choix du fichier de sauvegarde (page Base ou bandeau « base ancienne » de l'accueil). */
-  const brancherChargement = () => $$("[data-charger-base]").forEach((x) => x.addEventListener("change", async (e) => {
+  /** Lecture du fichier de sauvegarde choisi. Depuis l'en-tête, la page affichée est simplement remise à jour ; ailleurs, retour à l'accueil. */
+  const chargerFichier = async (e, { surPlace = false } = {}) => {
     const f = e.target.files[0];
+    e.target.value = ""; // le même fichier pourra être choisi de nouveau (sauvegarde mise à jour sous le même nom)
     if (!f) return;
     try {
       const texte = await f.text(), d = JSON.parse(texte);
       S.restaurer(texte);
       memo.set("base", { fichier: f.name, fichier_du: new Date(f.lastModified).toLocaleString("fr-FR"), base_du: d.modifie_le || "", charge_le: new Date().toLocaleString("fr-FR") });
       message(`Base chargée : ${Object.keys(S.db.copros).length} copros.`);
-      if ((location.hash || "#/") === "#/") afficher(); else location.hash = "#/";
+      if (surPlace || (location.hash || "#/") === "#/") afficher(); else location.hash = "#/";
     } catch (err) { message(`Fichier illisible : ${err.message}`, true); }
-  }));
+  };
+  /** Choix du fichier de sauvegarde dans la page (page Base, bandeau « base ancienne », accueil sans base). */
+  const brancherChargement = () => $$("[data-charger-base]").forEach((x) => x.addEventListener("change", (e) => chargerFichier(e)));
+  /** Pastille de l'en-tête : branchée une seule fois (l'en-tête n'est jamais redessiné). */
+  const brancherTete = () => {
+    const chip = $("#m-base"), fichier = $("#m-base-fichier");
+    fichier.addEventListener("change", (e) => chargerFichier(e, { surPlace: true }));
+    chip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fichier.click(); } });
+  };
   const brancherBase = () => {
     const b = $("#m-effacer");
     if (b) b.addEventListener("click", async () => {
@@ -551,13 +562,16 @@
   };
   const afficher = () => {
     const r = route(), page = $("#m-page"), b = base();
-    const chip = $("#m-base");
-    chip.textContent = b && !vide() ? `base du ${(b.base_du ? new Date(b.base_du).toLocaleString("fr-FR") : b.fichier_du).slice(0, 16)}` : "charger la base";
+    const chip = $("#m-base"), date = b && !vide() ? (b.base_du ? new Date(b.base_du).toLocaleString("fr-FR") : b.fichier_du).slice(0, 16) : "";
+    $("#m-base-txt").textContent = date ? `base du ${date}` : "charger la base";
+    chip.setAttribute("aria-label", date ? `Base du ${date} : recharger depuis OneDrive` : "Charger la base depuis OneDrive");
     chip.classList.toggle("actif", r.page === "base");
     $("#m-onglets").innerHTML = ONGLETS.map(([k, l, i]) => `<a href="#/${k}" class="${(r.page in ACTIF ? ACTIF[r.page] : r.page) === k ? "actif" : ""}"${(r.page in ACTIF ? ACTIF[r.page] : r.page) === k ? ' aria-current="page"' : ""}><span>${i}</span>${l}</a>`).join("");
     if (vide() && !["base", "veille"].includes(r.page)) {
       page.innerHTML = `<div class="m-accueil-vide"><h1 class="m-h1">Bienvenue</h1><p>Chargez la sauvegarde OneDrive de K-BDD pour consulter vos copros sur ce téléphone.</p>
-        <a class="m-bouton primaire" href="#/base">Charger la base</a></div>`;
+        <label class="m-bouton primaire">Charger la base depuis OneDrive<input type="file" data-charger-base hidden></label>
+        <p class="m-aide">Dans la fenêtre qui s'ouvre : <b>OneDrive › BASE DE DONNÉES › K-BDD - sauvegarde.json</b>. Ensuite, la pastille en haut à droite recharge la base en un toucher.</p></div>`;
+      brancherChargement();
       return;
     }
     const vues = { "": vueAccueil, copros: () => vueCopros(r.params), copro: () => vueCopro(r.arg), relances: () => vueRelances(r.params), taches: vueTaches, agenda: vueAgenda, releves: vueReleves, veille: vueVeille, base: vueBase };
@@ -578,6 +592,7 @@
     await S.charger();
     try { brouillons = await lireBrouillons(); } catch (e) { brouillons = {}; }
     S.dossier = null; // jamais d'écriture dans un dossier depuis le téléphone
+    brancherTete();
     window.addEventListener("hashchange", afficher);
     afficher();
     if ("serviceWorker" in navigator && location.protocol === "https:") {
