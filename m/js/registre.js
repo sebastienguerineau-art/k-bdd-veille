@@ -46,13 +46,15 @@
   let cache = null;
   /** Rattachement de chaque copro de la base : manuel (c.immatriculation), automatique (meilleur score net), ou candidats à choisir. */
   const rattachements = () => {
-    const cle = `${S.db.registre ? S.db.registre.donnees_du + M.registreCopros().length : ""}|${S.copros().map((c) => `${c.numero}:${c.immatriculation || ""}:${c.nom}:${c.adresse}:${c.code_postal}`).join(",")}`;
+    const cle = `${S.db.registre ? S.db.registre.donnees_du + M.registreCopros().length : ""}|${S.copros().map((c) => `${c.numero}:${c.immatriculation || ""}:${(c.registre_rejetes || []).join("+")}:${c.nom}:${c.adresse}:${c.code_postal}`).join(",")}`;
     if (cache && cache.cle === cle) return cache.res;
     const reg = M.registreCopros(), res = new Map(), pris = new Set(S.copros().map((c) => c.immatriculation).filter((x) => x && x !== "aucune"));
     for (const c of S.copros()) {
       if (c.immatriculation === "aucune") { res.set(c.numero, { statut: "ignoree" }); continue; }
       if (c.immatriculation) { const r = reg.find((x) => x.numero_immatriculation === c.immatriculation); res.set(c.numero, r ? { statut: "manuel", r } : { statut: "absente_registre", numero: c.immatriculation }); continue; }
-      const cands = reg.filter((r) => !pris.has(r.numero_immatriculation)).map((r) => ({ r, score: M.scoreRegistre(c, r) })).filter((x) => x.score >= 30).sort((a, b) => b.score - a.score);
+      // n° écartés à la main pour cette copro (rattachement erroné) : plus jamais proposés ni rattachés automatiquement
+      const rejetes = new Set(c.registre_rejetes || []);
+      const cands = reg.filter((r) => !pris.has(r.numero_immatriculation) && !rejetes.has(r.numero_immatriculation)).map((r) => ({ r, score: M.scoreRegistre(c, r) })).filter((x) => x.score >= 30).sort((a, b) => b.score - a.score);
       const [p, d] = cands;
       if (p && p.score >= 60 && (!d || d.score <= p.score - 15)) res.set(c.numero, { statut: "auto", r: p.r, score: p.score });
       else if (M.TYPES_HORS_REGISTRE[c.type]) res.set(c.numero, { statut: "ignoree", motif: M.TYPES_HORS_REGISTRE[c.type] }); // non rapprochée et non soumise
@@ -73,6 +75,17 @@
     const v = String(numero || "").trim().toUpperCase().replace(/\s/g, "");
     if (v && v !== "AUCUNE" && !M.FORMAT_IMMATRICULATION.test(v)) throw new Error("N° d'immatriculation attendu : 2 lettres et 7 chiffres (ex. AB1234567).");
     c.immatriculation = v === "AUCUNE" ? "aucune" : v; cache = null;
+    // n° choisi à la main : il n'est plus écarté
+    if (c.registre_rejetes && v) c.registre_rejetes = c.registre_rejetes.filter((x) => x !== v);
+  };
+  /** Retire un rattachement erroné (automatique ou choisi) : le n° est écarté pour cette copro, qui repasse « à rattacher ». Renvoie le n° retiré. */
+  M.retirerRattachement = (c) => {
+    const rat = M.rattachementRegistre(c), n = (rat && rat.r && rat.r.numero_immatriculation) || (c.immatriculation !== "aucune" ? c.immatriculation : "");
+    if (!n) return "";
+    c.registre_rejetes = [...new Set([...(c.registre_rejetes || []), n])];
+    if (c.immatriculation === n) c.immatriculation = "";
+    cache = null;
+    return n;
   };
   /** Copros rattachées à un n° absent de l'extrait : à ajouter à la liste des copros suivies du dépôt public ;
       etat : a_ajouter (pas dans la liste), en_attente (dans la liste, prochain extrait), introuvable (absent du registre). */
@@ -93,6 +106,15 @@
     if (rat.statut === "ignoree") return { statut: "ignoree", rat, alertes: [] };
     if (!rat.r) return { statut: rat.statut, rat, alertes: [] };
     const r = rat.r, alertes = [], maj = r.date_derniere_maj || "";
+    // copro perdue : sortie des contrôles (plus de mise à jour annuelle ni de mandat à suivre). Seule reste, un mois après la perte,
+    // la fin de mandat à déclarer tant que le registre la montre encore au nom du cabinet avec un mandat en cours.
+    if (c.perdue) {
+      const perdue = { statut: "perdue", exercice: "", echeance: "" }, enCours = (r.mandat_en_cours || "") === "Mandat en cours";
+      if (enCours && c.perdue.le && ajouterMois(c.perdue.le, 1) < aujourdhui)
+        return { statut: "alerte", rat, r, maj: perdue, fin_mandat_registre: r.date_fin_dernier_mandat || "", perdue: true,
+          alertes: [{ niveau: "alerte", texte: `Copro perdue le ${U.jjmmaaaa(c.perdue.le)} mais toujours au nom du cabinet : fin de mandat à déclarer (1 mois)` }] };
+      return { statut: "ignoree", rat, r, maj: perdue, fin_mandat_registre: r.date_fin_dernier_mandat || "", perdue: true, alertes: [] };
+    }
     const exo = E.exerciceClos(c.exercice || "01/01 au 31/12", aujourdhui), prec = exo.decale(-1);
     let m;
     if (maj > exo.fin) m = { statut: "a_jour", exercice: exo.libelle, echeance: M.echeanceRegistre(exo) };
@@ -103,8 +125,16 @@
     if (r.mandat_en_cours && r.mandat_en_cours !== "Mandat en cours") alertes.push({ niveau: "alerte", texte: `Registre : « ${r.mandat_en_cours} »` });
     const finFiche = M.finMandat ? M.finMandat(c.mandat) : "", finReg = r.date_fin_dernier_mandat || "";
     const debutFiche = (c.mandat || {}).debut || "";
+    // mandat à venir : le registre ne publie que le mandat en cours et garde le suivant « en stock » jusqu'à son début.
+    // Tant que le mandat publié n'est pas terminé, un renouvellement de la fiche ne peut pas y être vu : pas d'écart signalé.
+    const aVenir = !!finReg && finFiche > finReg && finReg >= aujourdhui;
+    if (aVenir) {
+      const visible = debutFiche > finReg ? debutFiche : new Date(Date.parse(`${finReg}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+      alertes.push({ niveau: "info", texte: `Mandat à venir jusqu'au ${U.jjmmaaaa(finFiche)} (fiche) : le registre public n'affiche que le mandat en cours (fin le ${U.jjmmaaaa(finReg)}), le nouveau y apparaîtra le ${U.jjmmaaaa(visible)}`
+        + `${maj ? ` · dernière modification au registre le ${U.jjmmaaaa(maj)}` : ""}. Vérifiez sa déclaration dans l'espace syndic.` });
+    }
     // renouvellement voté (fiche) mais registre resté sur l'ancien mandat : à déclarer dans le mois suivant la fin du mandat précédent
-    if (finReg && finFiche > finReg && ajouterMois(debutFiche && debutFiche > finReg ? debutFiche : finReg, 1) < aujourdhui)
+    else if (finReg && finFiche > finReg && ajouterMois(debutFiche && debutFiche > finReg ? debutFiche : finReg, 1) < aujourdhui)
       alertes.push({ niveau: "alerte", texte: `Renouvellement du mandat non déclaré : le registre s'arrête au ${U.jjmmaaaa(finReg)}, nouveau mandat jusqu'au ${U.jjmmaaaa(finFiche)} (à déclarer dans le mois)` });
     else if (finReg && finFiche && Math.abs(Date.parse(finReg) - Date.parse(finFiche)) > 31 * 864e5)
       alertes.push({ niveau: "attention", texte: `Fin de mandat : ${U.jjmmaaaa(finReg)} au registre, ${U.jjmmaaaa(finFiche)} dans la fiche` });
@@ -114,7 +144,7 @@
       alertes.push({ niveau: "info", texte: `Lots : ${r.nombre_total_lots} au registre (${r.nombre_lots_habitation} d'habitation), ${c.quantite} dans la fiche` });
     if (c.perdue && c.perdue.le && ajouterMois(c.perdue.le, 1) < aujourdhui) alertes.push({ niveau: "alerte", texte: `Copro perdue le ${U.jjmmaaaa(c.perdue.le)} mais toujours au nom du cabinet : fin de mandat à déclarer (1 mois)` });
     const statut = alertes.some((a) => a.niveau === "alerte") ? "alerte" : alertes.some((a) => a.niveau === "attention") ? "attention" : "ok";
-    return { statut, rat, r, maj: m, fin_mandat_registre: finReg, alertes };
+    return { statut, rat, r, maj: m, fin_mandat_registre: finReg, mandat_a_venir: aVenir ? { debut: debutFiche, fin: finFiche } : null, alertes };
   };
 
   // ------------------------------------------------------------------ après l'AG : mandat, PV à la banque, déclaration au registre
@@ -177,8 +207,23 @@
     const etapes = [{ id: "date", titre: "Date de l'AG", fait: !!a.date }];
     if (a.date && (mandat || a.mandat)) etapes.push({ id: "mandat", titre: "Mandat de syndic", fait: !!a.mandat, mandat });
     if (a.mandat === "renouvele") etapes.push({ id: "pv_banque", titre: "PV à la conseillère bancaire", fait: !!a.pv_banque_le });
-    if (a.date) etapes.push({ id: "registre", titre: "Déclaration au registre", fait: !!a.registre_le || (!!majReg && majReg >= a.date), auto: !a.registre_le && !!majReg && majReg >= a.date });
-    return { exo, ag: a, mandat, etapes, fini: etapes.every((e) => e.fait), commence: !!a.date };
+    // copro non inscrite au registre (« aucune » sur la fiche, ou type non soumis) : pas d'étape registre
+    const horsRegistre = c.immatriculation === "aucune" || (!!k && k.statut === "ignoree");
+    if (a.date && !horsRegistre) etapes.push({ id: "registre", titre: "Déclaration au registre", fait: !!a.registre_le || (!!majReg && majReg >= a.date), auto: !a.registre_le && !!majReg && majReg >= a.date,
+      echeance: K.M.ajouterMoisIso ? K.M.ajouterMoisIso(a.date, 2) : "", maj_registre: majReg }); // mise à jour annuelle dans les 2 mois de l'AG
+    // « faite » (passe_le) : process passé à la main (ex. synthèse de l'an dernier considérée comme faite), terminé quelles que soient les étapes
+    return { exo, ag: a, mandat, etapes, fini: etapes.every((e) => e.fait) || !!a.passe_le, commence: !!a.date || !!a.passe_le, passe_le: a.passe_le || "", hors_registre: horsRegistre };
+  };
+  /** Page « Après AG » : copros dont la synthèse du dernier exercice clos est préparée ou envoyée (comptes à approuver en AG),
+      ou dont le process post-AG est commencé. etat : "ag_a_saisir" | "en_cours" | "fini". Ordre stable : clôture de l'exercice, puis n° de copro. */
+  M.apresAgSyntheses = (portefeuille = "") => {
+    return K.M.suiviSyntheses(portefeuille).map((s) => M.apresAgCopro(s.copro, s)).filter((x) => x.concerne).sort((a, b) => a.p.exo.fin.localeCompare(b.p.exo.fin) || a.c.numero.localeCompare(b.c.numero));
+  };
+  /** Une copro de la page « Après AG » : {c, p, synthese, etat, reste, concerne (synthèse préparée / envoyée ou AG saisie)}. */
+  M.apresAgCopro = (c, s = K.M.etatSynthese(c)) => {
+    const p = M.apresAg(c, E.exerciceClos(c.exercice || "01/01 au 31/12"));
+    const etat = !p.commence ? "ag_a_saisir" : p.fini ? "fini" : "en_cours";
+    return { c, p, synthese: s, etat, reste: p.etapes.filter((e) => !e.fait).map((e) => e.titre), concerne: s.statut !== "a_faire" || p.commence };
   };
   /** Process post-AG commencés et non terminés (tableau de bord). */
   M.apresAgEnCours = (portefeuille = "") => S.copros().filter((c) => c.actif && M.dansPortefeuille(c, portefeuille))

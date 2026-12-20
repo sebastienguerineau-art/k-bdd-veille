@@ -43,6 +43,29 @@
   const JOURS_BASE_ANCIENNE = 2;
   /** Âge de la base chargée en jours (date de la sauvegarde), null si inconnu. */
   const ageBase = () => { const b = base(), t = b && b.base_du ? Date.parse(b.base_du) : NaN; return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 864e5); };
+  const JOURS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  const jourLong = () => { const a = U.aujourdhui(); return `${JOURS[new Date(`${a}T12:00:00`).getDay()]} ${Number(a.slice(8, 10))} ${U.MOIS[Number(a.slice(5, 7)) - 1]}`; };
+  const ordreNiveau = { alerte: 0, attention: 1, info: 2 };
+  /** Points du jour, comme la Ma journée du PC (calculs partagés), en lecture seule : ce qui se traite sur le PC est signalé « sur le PC ». */
+  const prioritesMobile = (pf, n) => {
+    const auj = U.aujourdhui(), dans = (x) => { const c = S.copro(x.copro); return !c || M.dansPortefeuille(c, pf); }, p = [];
+    const med = M.medASuivre(pf);
+    if (med && med.a_relancer) p.push({ niveau: "alerte", titre: `${med.a_relancer} mise(s) en demeure à relancer`, detail: "envoyées depuis plus de 30 jours sans baisse du solde", lien: "#/relances?f=relancer" });
+    if (M.rappelsProtocoles) M.rappelsProtocoles(auj, dans).forEach((r) => p.push({ niveau: r.niveau, titre: r.titre, detail: r.detail, lien: r.p ? `#/copro/${encodeURIComponent(r.p.copro)}` : "#/relances?vue=protocoles" }));
+    if (M.rappelsEtatsDates) M.rappelsEtatsDates(auj, (e) => dans(e)).forEach((r) => p.push({ niveau: r.niveau, titre: r.titre, detail: r.detail, lien: r.x && r.x.e ? `#/copro/${encodeURIComponent(r.x.e.copro)}` : "#/agenda" }));
+    if (M.echeancesJournee) M.echeancesJournee(auj, pf).forEach((x) => p.push({ niveau: x.retard ? "attention" : "info",
+      titre: `${x.retard ? `Échéance du ${U.jjmmaaaa(x.date)}` : "Aujourd'hui"} : ${x.copro ? `${x.copro} · ` : ""}${x.titre}`, detail: x.detail || "", lien: x.copro ? `#/copro/${encodeURIComponent(x.copro)}` : "#/agenda" }));
+    const rg = M.rappelBalanceGenerale && M.rappelBalanceGenerale(auj);
+    if (rg) p.push({ niveau: "attention", titre: "Balance générale à importer", detail: `échéance du ${U.jjmmaaaa(rg.echeance)}${rg.derniere ? ` · dernier import le ${U.jjmmaaaa(rg.derniere)}` : ""}`, pc: true });
+    const re = M.rappelEdfTrimestre && M.rappelEdfTrimestre();
+    if (re) p.push({ niveau: "attention", titre: `Consos EDF à télécharger (fin ${re.trimestre})`, detail: "export des factures EDF", pc: true });
+    if (n.registre) p.push({ niveau: "attention", titre: `Registre : ${n.registre} copro(s) à mettre à jour`, detail: "mise à jour annuelle, mandat ou copro perdue", lien: "#/copros?f=registre" });
+    if (n.aFaire) p.push({ niveau: "info", titre: `${n.aFaire} synthèse(s) à faire`, detail: "dernier exercice clos", lien: "#/copros?f=synthese" });
+    return p.sort((a, b) => ordreNiveau[a.niveau] - ordreNiveau[b.niveau]);
+  };
+  const ICONE_NIVEAU = { alerte: "!", attention: "!", info: "i" };
+  const prioHtml = (x) => { const t = x.lien ? "a" : "div"; return `<li><${t} class="m-prio ${x.niveau}"${x.lien ? ` href="${x.lien}"` : ""}><i aria-hidden="true">${ICONE_NIVEAU[x.niveau]}</i>
+      <span class="m-txt"><b>${h(x.titre)}</b>${x.detail ? `<small>${h(x.detail)}</small>` : ""}</span>${x.pc ? pastille("neutre", "sur le PC") : ""}</${t}></li>`; };
   const vueAccueil = () => {
     const pf = portefeuille(), actives = coprosPf();
     const suivi = M.suiviSyntheses(pf), aFaire = suivi.filter((l) => l.statut !== "envoyee");
@@ -53,28 +76,67 @@
     const impayes = S.db.impayes.filter((i) => numeros.has(i.copro) && !["Régularisé", "Traité"].includes(i.statut)).length
       + (S.db.incidents_bq || []).filter((i) => numeros.has(i.copro) && !["Régularisé", "Traité"].includes(i.statut)).length;
     const registre = M.registreCopros().length ? actives.map((c) => ({ c, k: M.controleRegistre(c) })).filter((x) => x.k && x.k.statut === "alerte") : [];
+    const prio = prioritesMobile(pf, { aFaire: aFaire.length, registre: registre.length });
     const tuile = (n, l, lien, cls = "") => `<a class="m-tuile ${n ? cls : "ok"}" href="${lien}"><b>${n}</b><span>${l}</span></a>`;
-    const auj = U.aujourdhui(), fin = U.decalerJours(auj, 45);
-    const ev = M.calendrier(auj.slice(0, 7), 3, pf).filter((e) => e.date >= auj && e.date <= fin && e.statut !== "faite").sort((a, b) => a.date.localeCompare(b.date));
+    const auj = U.aujourdhui(), fin = U.decalerJours(auj, 30), proche = U.decalerJours(auj, 3);
+    const ev = M.calendrier(auj.slice(0, 7), 2, pf).filter((e) => e.date >= auj && e.date <= fin && e.statut !== "faite").sort((a, b) => a.date.localeCompare(b.date));
     const age = ageBase();
     return `${age !== null && age > JOURS_BASE_ANCIENNE ? `<div class="m-base-ancienne"><div><b>Base du ${h(new Date(base().base_du).toLocaleDateString("fr-FR"))}</b>
         <span>il y a ${age} jours : rechargez la dernière sauvegarde OneDrive</span></div>
-        <label class="m-bouton primaire">Recharger la base<input type="file" data-charger-base hidden></label></div>` : ""}
-      <label class="m-pf">Portefeuille <select id="m-pf">${optionsPortefeuille()}</select></label>
+        <label class="m-bouton primaire">Recharger<input type="file" data-charger-base hidden></label></div>` : ""}
+      <p class="m-jour">${h(jourLong())}</p>
+      <h1 class="m-h1">Ma journée</h1>
+      <label class="m-pf"><span>Portefeuille</span><select id="m-pf">${optionsPortefeuille()}</select></label>
+      ${prio.length ? `<ul class="m-prios">${prio.map(prioHtml).join("")}</ul>` : '<p class="m-vide-ok">✓ Rien d\'urgent aujourd\'hui.</p>'}
+      <h2 class="m-h2">Chiffres clés</h2>
       <div class="m-tuiles">
         ${tuile(aFaire.length, "synthèses à faire", "#/copros?f=synthese", "info")}
+        ${tuile(med ? med.a_relancer : 0, "mises en demeure à relancer", "#/relances?f=relancer", "alerte")}
         ${tuile(todos.length, "tâches ouvertes", "#/taches", "info")}
-        ${tuile(registre.length, "registre à mettre à jour", "#/copros?f=registre", "alerte")}
         ${tuile(rappros.length, "rappros en retard", "#/copros?f=rappro", "alerte")}
-        ${tuile(med ? med.a_relancer : 0, "mises en demeure à relancer", "#/copros", "alerte")}
+        ${tuile(registre.length, "registre à mettre à jour", "#/copros?f=registre", "alerte")}
         ${tuile(impayes, "impayés CIC à traiter", "#/copros?f=impayes", "alerte")}
       </div>
-      <h2 class="m-h2">Prochains 45 jours</h2>
-      ${ev.length ? `<ul class="m-liste">${ev.slice(0, 15).map(evenement).join("")}</ul>${ev.length > 15 ? `<a class="m-plus" href="#/agenda">… ${ev.length - 15} autre(s) →</a>` : ""}` : '<p class="m-muted">Aucune échéance.</p>'}`;
+      <h2 class="m-h2">Prochaines échéances <a class="m-h2-lien" href="#/agenda">Agenda →</a></h2>
+      ${ev.length ? `<ul class="m-liste">${ev.slice(0, 8).map((e) => evenement(e, auj, proche)).join("")}</ul>` : '<p class="m-muted">Aucune échéance dans les 30 prochains jours.</p>'}
+      <a class="m-lien-carte" href="#/veille"><span class="m-txt"><b>Veille juridique</b><small>collecte du jour et presse sur vos copros</small></span><span aria-hidden="true">→</span></a>`;
   };
-  const evenement = (e) => `<li><a href="${e.copro ? `#/copro/${encodeURIComponent(e.copro)}` : "#/agenda"}"><span class="m-date">${U.jjmmaaaa(e.date).slice(0, 5)}</span>
+  const evenement = (e, auj = U.aujourdhui(), proche = U.decalerJours(auj, 3)) => `<li><a href="${e.copro ? `#/copro/${encodeURIComponent(e.copro)}` : "#/agenda"}"><span class="m-date ${e.date <= auj ? "urgent" : e.date <= proche ? "proche" : ""}">${U.jjmmaaaa(e.date).slice(0, 5)}</span>
       <span class="m-txt"><b>${e.copro ? `${h(e.copro)} ` : ""}${h(e.titre)}</b>${e.nom ? `<small>${h(e.nom)}</small>` : e.detail ? `<small>${h(e.detail)}</small>` : ""}</span>
       ${e.statut === "a_faire" ? pastille("retard", "à faire") : ""}</a></li>`;
+
+  // ------------------------------------------------------------------ relances : mises en demeure et protocoles (lecture seule)
+  // dossier de protection juridique (pj.js n'est pas chargé sur le téléphone)
+  if (!M.dossierPJ) M.dossierPJ = (cle) => (((S.db.relances || {}).suivi || {})[cle] || {}).pj || null;
+  const LIB_RECOUVREMENT = { pj: "protection juridique", protocole: "protocole", contentieux: "contentieux", echeancier: "échéancier" };
+  const ETAT_PROTOCOLE = { en_cours: ["info", "en cours"], defaut: ["alerte", "échéance impayée"], termine: ["ok", "terminé"] };
+  const vueRelances = (params) => {
+    const pf = portefeuille(), protocoles = params.vue === "protocoles";
+    const seg = `<div class="m-segment" role="tablist"><a href="#/relances" class="${protocoles ? "" : "actif"}" role="tab" aria-selected="${!protocoles}">Mises en demeure</a>
+      <a href="#/relances?vue=protocoles" class="${protocoles ? "actif" : ""}" role="tab" aria-selected="${protocoles}">Protocoles</a></div>`;
+    if (protocoles) {
+      const l = M.listeProtocoles ? M.listeProtocoles(U.aujourdhui(), (p) => { const c = S.copro(p.copro); return !c || M.dansPortefeuille(c, pf); }) : [];
+      return `<h1 class="m-h1">Relances</h1>${seg}${l.length ? `<ul class="m-liste">${l.map((x) => { const [cls, lib] = ETAT_PROTOCOLE[x.statut] || ["neutre", x.statut || "—"];
+        return `<li><a href="#/copro/${encodeURIComponent(x.copro)}"><span class="m-num">${h(x.copro)}</span><span class="m-txt"><b>${h(x.nom || x.cle)}</b>
+          <small>${x.payees} / ${x.nb} échéances payées · reste ${U.euro(x.restant)}${x.prochaine ? ` · prochaine le ${U.jjmmaaaa(x.prochaine.date)}` : ""}</small></span>${pastille(cls, lib)}</a></li>`; }).join("")}</ul>`
+        : '<p class="m-muted">Aucun protocole d\'accord dans la base chargée.</p>'}`;
+    }
+    const med = M.medASuivre(pf);
+    if (!med || !med.meds.length) return `<h1 class="m-h1">Relances</h1>${seg}<p class="m-muted">${med ? "Aucune mise en demeure en cours." : "Aucune campagne de relance dans la base chargée."}</p>`;
+    const relancer = params.f === "relancer";
+    return `<h1 class="m-h1">Relances</h1>${seg}
+      <p class="m-sous">Campagne du ${U.jjmmaaaa(med.date)} · ${med.med} mise(s) en demeure · ${U.euro(med.solde_med)}</p>
+      <input type="search" id="m-cherche-med" class="m-cherche" placeholder="Copro, copropriétaire…" autocomplete="off">
+      <div class="m-filtres"><a class="m-puce ${relancer ? "actif" : ""}" href="${relancer ? "#/relances" : "#/relances?f=relancer"}">${relancer ? `à relancer (${med.a_relancer}) ✕` : `à relancer seulement (${med.a_relancer})`}</a></div>
+      <ul class="m-liste" id="m-med">${med.meds.filter((l) => !relancer || l.a_relancer).map((l) => `<li data-texte="${h(U.normaliser(`${l.copro} ${l.nom} ${l.immeuble || ""}`))}">
+        <a href="#/copro/${encodeURIComponent(l.copro)}"><span class="m-num">${h(l.copro)}</span><span class="m-txt"><b>${h(l.nom)}</b>
+          <small>MED du ${U.jjmmaaaa(l.derniere_med)}${l.nb_med > 1 ? ` (${l.nb_med}e)` : ""} · il y a ${l.delai_med} j${l.note ? ` · ${h(l.note)}` : ""}</small></span>
+          <span class="m-montant"><b>${U.euro(l.solde)}</b>${l.a_relancer ? pastille("alerte", "à relancer") : l.recouvrement ? pastille("info", LIB_RECOUVREMENT[l.recouvrement] || l.recouvrement) : ""}</span></a></li>`).join("") || '<li class="m-muted">Aucune mise en demeure à relancer.</li>'}</ul>`;
+  };
+  const brancherRelances = () => {
+    const champ = $("#m-cherche-med");
+    if (champ) champ.addEventListener("input", () => { const q = U.normaliser(champ.value); $$("#m-med li[data-texte]").forEach((li) => { li.hidden = !!q && !li.dataset.texte.includes(q); }); });
+  };
 
   // ------------------------------------------------------------------ liste des copros (recherche, filtres de l'accueil)
   const FILTRES = { synthese: "synthèse à faire", registre: "registre à mettre à jour", rappro: "rappro en retard", impayes: "impayés à traiter" };
@@ -85,7 +147,8 @@
     if (f === "registre") liste = liste.filter((c) => { const k = M.controleRegistre(c); return k && k.statut === "alerte"; });
     if (f === "rappro") { const s = new Set(M.listeCopros().filter((c) => ["retard", "alerte"].includes(c.rappro_statut)).map((c) => c.numero)); liste = liste.filter((c) => s.has(c.numero)); }
     if (f === "impayes") liste = liste.filter((c) => S.db.impayes.some((i) => i.copro === c.numero && !["Régularisé", "Traité"].includes(i.statut)) || (S.db.incidents_bq || []).some((i) => i.copro === c.numero && !["Régularisé", "Traité"].includes(i.statut)));
-    return `<input type="search" id="m-cherche" class="m-cherche" placeholder="N°, nom, adresse, ville…" autocomplete="off" value="${h(params.q || "")}">
+    return `<h1 class="m-h1">Copros${f ? ` <small class="m-muted">${h(FILTRES[f])}</small>` : ""}</h1>
+      <input type="search" id="m-cherche" class="m-cherche" placeholder="N°, nom, adresse, ville…" aria-label="Chercher une copro" autocomplete="off" value="${h(params.q || "")}">
       <div class="m-filtres">${f ? `<a class="m-puce actif" href="#/copros">${h(FILTRES[f])} ✕</a>` : ""}
         <a class="m-puce ${params.tout ? "actif" : ""}" href="${params.tout ? "#/copros" : "#/copros?tout=1"}">${params.tout ? "toutes les copros ✕" : "toutes les copros (actives ou non)"}</a></div>
       <ul class="m-liste" id="m-copros">${liste.map((c) => `<li data-texte="${h(U.normaliser(`${c.numero} ${c.nom} ${c.adresse} ${c.ville}`))}"><a href="${lienCopro(c)}">
@@ -117,7 +180,7 @@
       ${m.revision_pct !== "" && m.revision_pct !== undefined && m.revision_pct !== null ? ligne("Révision", `${U.nombre(Number(m.revision_pct), 1)} % par an`) : ""}${m.modalites ? `<p class="m-note">${h(m.modalites)}</p>` : ""}` : '<p class="m-muted">Non renseigné.</p>';
     // registre
     const k = M.registreCopros().length ? M.controleRegistre(c) : null;
-    const MAJ = { a_jour: ["ok", "à jour"], a_faire: ["info", "à faire après l'AG"], en_retard: ["retard", "en retard"] };
+    const MAJ = { a_jour: ["ok", "à jour"], a_faire: ["info", "à faire après l'AG"], en_retard: ["retard", "en retard"], perdue: ["neutre", "copro perdue"] };
     const registre = !k ? "" : k.statut === "ignoree" ? '<p class="m-muted">Hors registre.</p>' : !k.r ? '<p class="m-muted">Pas encore rattachée au registre (à faire sur le PC).</p>'
       : `${ligne("Immatriculation", h(k.r.numero_immatriculation))}${ligne("Mise à jour", `${U.jjmmaaaa(k.r.date_derniere_maj)} ${pastille(...MAJ[k.maj.statut])}`)}
         ${ligne("Échéance", U.jjmmaaaa(k.maj.echeance))}${ligne("Fin de mandat", U.jjmmaaaa(k.r.date_fin_dernier_mandat))}
@@ -160,6 +223,30 @@
         ${sc.length ? `<p class="m-muted">Sous-compteurs (${sc.length})${ctl ? ` · contrôle avec la compta ${h(ctl.exercice)}` : ""}</p><ul class="m-liste compacte">${blocSc}</ul>
           <a class="m-bouton" href="#/releves">Relever les sous-compteurs →</a>` : ""}`;
     })();
+    // échéances de la copro (4 prochains mois)
+    const auj = U.aujourdhui();
+    const evc = M.calendrier(auj.slice(0, 7), 5, "", auj).filter((x) => x.copro === c.numero && x.date >= auj && x.statut !== "faite").sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
+    const echeances = evc.length ? `<ul class="m-liste compacte">${evc.map((x) => `<li><span class="m-date">${U.jjmmaaaa(x.date).slice(0, 5)}</span><span class="m-txt"><b>${h(x.titre)}</b>${x.detail ? `<small>${h(x.detail)}</small>` : ""}</span></li>`).join("")}</ul>` : "";
+    // bilan de la dernière balance : avance, fonds travaux, livret, comptes d'attente
+    let bl = null; try { bl = M.bilanCopro(c); } catch (err) { bl = null; }
+    const LIVRET = { ok: ["ok", "= 105"], a_verser: ["retard", "à verser"], excedent: ["info", "en trop"] };
+    const bilan = bl ? `${ligne("Balance du", U.jjmmaaaa(bl.date))}${ligne("Avance de trésorerie (103)", U.euro(bl.avance))}
+      ${bl.fonds_travaux !== null && bl.fonds_travaux !== undefined ? ligne("Fonds travaux (105)", U.euro(bl.fonds_travaux)) : ""}
+      ${bl.livret_ft ? ligne("Livret (502100)", `${U.euro(bl.livret_ft.reel)} ${pastille(...(LIVRET[bl.livret_ft.statut] || ["neutre", ""]))}${bl.livret_ft.statut === "a_verser" ? `<br><small>${U.euro(bl.livret_ft.ecart)} à verser</small>` : ""}`) : ""}
+      ${bl.a_justifier.length ? `<p class="m-muted">Comptes d'attente à justifier (${bl.a_justifier.length})</p><ul class="m-liste compacte">${bl.a_justifier.map((x) => `<li><span class="m-txt"><b>${h(x.compte)}</b><small>${h(x.libelle || "")}</small></span><b>${U.euro(x.solde)}</b></li>`).join("")}</ul>`
+        : ligne("Comptes d'attente", bl.attente.length ? "✓ tous justifiés" : "aucun solde")}` : "";
+    // débiteurs mis en demeure de la copro
+    const medC = ((M.medASuivre("") || { meds: [] }).meds || []).filter((l) => l.copro === c.numero);
+    const debiteurs = medC.length ? `<ul class="m-liste compacte">${medC.map((l) => `<li><span class="m-txt"><b>${h(l.nom)}</b><small>MED du ${U.jjmmaaaa(l.derniere_med)} · il y a ${l.delai_med} j${l.note ? ` · ${h(l.note)}` : ""}</small></span>
+      <span class="m-montant"><b>${U.euro(l.solde)}</b>${l.a_relancer ? pastille("alerte", "à relancer") : l.recouvrement ? pastille("info", LIB_RECOUVREMENT[l.recouvrement] || l.recouvrement) : ""}</span></li>`).join("")}</ul>` : "";
+    // états datés en cours et protocoles
+    const ed = M.suiviEtatsDates ? M.suiviEtatsDates(auj, (x) => x.copro === c.numero).filter((x) => x.statut !== "envoye") : [];
+    const ETAT_ED = { en_retard: ["alerte", "en retard"], a_preparer: ["retard", "à préparer"], a_venir: ["info", "à venir"], signature_passee: ["retard", "signature passée"] };
+    const etatsDates = ed.length ? `<ul class="m-liste compacte">${ed.map((x) => `<li><span class="m-txt"><b>${h(x.e.lots ? `Lot ${x.e.lots}` : "État daté")}${x.e.vendeur ? ` · ${h(x.e.vendeur)}` : ""}</b>
+      <small>signature le ${U.jjmmaaaa(x.e.date_signature)} · à préparer pour le ${U.jjmmaaaa(x.echeance)}</small></span>${pastille(...(ETAT_ED[x.statut] || ["neutre", x.statut || ""]))}</li>`).join("")}</ul>` : "";
+    const prC = M.listeProtocoles ? M.listeProtocoles(auj, (p) => p.copro === c.numero) : [];
+    const protocolesC = prC.length ? `<ul class="m-liste compacte">${prC.map((x) => { const [cls, lib] = ETAT_PROTOCOLE[x.statut] || ["neutre", x.statut || "—"];
+      return `<li><span class="m-txt"><b>${h(x.nom || x.cle)}</b><small>${x.payees} / ${x.nb} payées · reste ${U.euro(x.restant)}${x.prochaine ? ` · prochaine le ${U.jjmmaaaa(x.prochaine.date)}` : ""}</small></span>${pastille(cls, lib)}</li>`; }).join("")}</ul>` : "";
     const nbEnergie = ((M.pdlCopro ? (() => { try { return M.pdlCopro(c).pdl.length; } catch (e) { return 0; } })() : 0) + (c.sous_compteurs || []).length);
     const contacts = S.db.contacts.filter((x) => x.copro === c.numero);
     const copros = contacts.length ? `<input type="search" class="m-cherche petit" id="m-cherche-cp" placeholder="Chercher un copropriétaire…">
@@ -174,6 +261,11 @@
         ${ligne("Honoraires", c.honos_ttc ? `${U.euro(c.honos_ttc)} TTC` : "")}${ligne("", ht !== null && c.honos_ttc ? `${U.euro(ht)} HT${un !== null ? ` · ${U.nombre(un)} € HT / ${c.lots_surface === "SURFACE" ? "m²" : "lot"}` : ""}` : "")}
         ${c.decret_tertiaire ? ligne("Décret tertiaire", "soumise") : ""}`, true)}
       ${section(`Synthèse ${h(e.exercice.libelle)}`, synthese, e.todos_ouvertes.length > 0, e.todos_ouvertes.length ? ` <span class="m-n">${e.todos_ouvertes.length}</span>` : "")}
+      ${section("Prochaines échéances", echeances, evc.length > 0 && evc[0].date <= U.decalerJours(auj, 15), evc.length ? ` <span class="m-n">${evc.length}</span>` : "")}
+      ${section(bl ? `Bilan · balance du ${U.jjmmaaaa(bl.date)}` : "Bilan", bilan, false, bl && bl.a_justifier.length ? ` <span class="m-n alerte">${bl.a_justifier.length}</span>` : "")}
+      ${section("Débiteurs mis en demeure", debiteurs, false, medC.length ? ` <span class="m-n ${medC.some((l) => l.a_relancer) ? "alerte" : ""}">${medC.length}</span>` : "")}
+      ${section("États datés en cours", etatsDates, ed.some((x) => x.statut === "en_retard"), ed.length ? ` <span class="m-n">${ed.length}</span>` : "")}
+      ${section("Protocoles d'accord", protocolesC, false, prC.length ? ` <span class="m-n">${prC.length}</span>` : "")}
       ${section("Mandat de syndic", mandat, ctl.a_renouveler || ctl.expire)}
       ${section("Registre des copropriétés", registre, k && k.statut === "alerte", k && k.statut === "alerte" ? ' <span class="m-n alerte">!</span>' : "")}
       ${section("Banque", banque, st !== "ok")}
@@ -189,17 +281,19 @@
   // ------------------------------------------------------------------ tâches ouvertes
   const vueTaches = () => {
     const suivi = M.suiviSyntheses(portefeuille()).filter((l) => l.todos_ouvertes.length);
-    return `<h1 class="m-h1">Tâches ouvertes</h1>${suivi.length ? suivi.map((l) => `<div class="m-carte"><a href="${lienCopro(l.copro)}"><b>${h(l.copro.numero)} ${h(l.copro.nom)}</b></a>
-      <small class="m-muted"> · synthèse ${h(l.exercice.libelle)}</small><ul class="m-puces">${l.todos_ouvertes.map((t) => `<li>☐ ${h(t.texte)}</li>`).join("")}</ul></div>`).join("")
+    return `<h1 class="m-h1">Tâches ouvertes</h1>${suivi.length ? suivi.map((l) => `<a class="m-carte m-carte-lien" href="${lienCopro(l.copro)}"><b>${h(l.copro.numero)} ${h(l.copro.nom)}</b>
+      <small class="m-muted"> · synthèse ${h(l.exercice.libelle)}</small><ul class="m-puces">${l.todos_ouvertes.map((t) => `<li>☐ ${h(t.texte)}</li>`).join("")}</ul></a>`).join("")
       : '<p class="m-muted">Aucune tâche ouverte.</p>'}`;
   };
 
   // ------------------------------------------------------------------ agenda
   const vueAgenda = () => {
-    const auj = U.aujourdhui(), ev = M.calendrier(auj.slice(0, 7), 4, portefeuille()).filter((e) => e.date >= auj).sort((a, b) => a.date.localeCompare(b.date));
+    const f = ["copros", "cabinet"].includes(route().params.f) ? route().params.f : "";
+    const auj = U.aujourdhui(), proche = U.decalerJours(auj, 3), ev = M.calendrier(auj.slice(0, 7), 4, portefeuille()).filter((e) => e.date >= auj && (!f || (f === "copros" ? !!e.copro : !e.copro))).sort((a, b) => a.date.localeCompare(b.date));
     const mois = [...new Set(ev.map((e) => e.mois))];
+    const puces = `<div class="m-segment">${[["", "Tout"], ["copros", "Copros"], ["cabinet", "Cabinet"]].map(([k, l]) => `<a href="#/agenda${k ? `?f=${k}` : ""}" class="${f === k ? "actif" : ""}">${l}</a>`).join("")}</div>`;
     const nomMois = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-    return `<h1 class="m-h1">Agenda</h1>${mois.map((m) => `<h2 class="m-h2">${h(nomMois(m))}</h2><ul class="m-liste">${ev.filter((e) => e.mois === m).map(evenement).join("")}</ul>`).join("") || '<p class="m-muted">Aucune échéance.</p>'}`;
+    return `<h1 class="m-h1">Agenda</h1>${puces}${mois.map((m) => `<h2 class="m-h2">${h(nomMois(m))}</h2><ul class="m-liste">${ev.filter((e) => e.mois === m).map((e) => evenement(e, auj, proche)).join("")}</ul>`).join("") || '<p class="m-muted">Aucune échéance.</p>'}`;
   };
 
   // ------------------------------------------------------------------ veille juridique (collecte publique du jour)
@@ -211,7 +305,13 @@
     const articles = (d.articles || []).map((a) => ({ ...a, ...K.V.classer(a) })).filter((a) => !K.V.sourceExclue(a) && !K.V.grandPublic(a) && a.domaine)
       .sort((a, b) => (b.date || b.trouve_le || "").localeCompare(a.date || a.trouve_le || "")).slice(0, 60);
     const lien = (a) => [a.url, a.lien].find((x) => /^https?:\/\//i.test(String(x || ""))) || "#";
+    // presse sur vos copros (adresses du registre trouvées dans Google Actualités, à vérifier) : 30 derniers jours
+    const depuis = U.decalerJours(U.aujourdhui(), -30), coproDe = (immat) => (immat ? S.copros().find((c) => c.immatriculation === immat) : null);
+    const presse = (d.articles || []).filter((a) => (a.copros || []).length && (a.date || a.trouve_le || "") >= depuis).sort((a, b) => (b.date || b.trouve_le || "").localeCompare(a.date || a.trouve_le || ""));
+    const badges = (a) => (a.copros || []).map((x) => { const c = coproDe(x.immat); return `<span class="m-pastille alerte">🏢 ${h(c ? `${c.numero} ${c.nom}` : x.nom || x.adresse || "copro")}</span>`; }).join(" ");
     return `<h1 class="m-h1">Veille juridique</h1><p class="m-sous">Collecte du ${U.jjmmaaaa((d.maj_le || "").slice(0, 10))} · ${articles.length} articles récents</p>
+      ${presse.length ? `<h2 class="m-h2">Vos copros dans la presse</h2><ul class="m-liste">${presse.slice(0, 10).map((a) => `<li class="${lu[a.id] ? "lu" : ""}"><a href="${h(lien(a))}" target="_blank" rel="noopener" data-veille="${h(a.id)}">
+        <span class="m-txt"><b>${h(a.titre)}</b><small>${badges(a)}</small><small>${h(a.source || "")} · ${U.jjmmaaaa(a.date || a.trouve_le)} · à vérifier</small></span></a></li>`).join("")}</ul><h2 class="m-h2">Dernières actualités</h2>` : ""}
       <ul class="m-liste">${articles.map((a) => `<li class="${lu[a.id] ? "lu" : ""}"><a href="${h(lien(a))}" target="_blank" rel="noopener" data-veille="${h(a.id)}">
         <span class="m-txt"><b>${h(a.titre)}</b><small>${h(a.source || "")} · ${U.jjmmaaaa(a.date || a.trouve_le)}${a.domaine === "syndic" ? " · copro" : ""}</small></span>
         ${a.prioritaire ? pastille("retard", "prioritaire") : ""}</a></li>`).join("")}</ul>`;
@@ -436,8 +536,10 @@
     agenda: svg('<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h2M11 14h2M14.5 14h2M7.5 17.5h2M11 17.5h2"/>'),
     releves: svg('<path d="M4.5 18a9 9 0 1 1 15 0"/><path d="M12 13.5 15.5 9"/><circle cx="12" cy="14" r="1.6"/><path d="M8 21h8"/>'),
     base: svg('<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4 4 0 0 1 .5 7.97"/><path d="M12 11v9M9 17l3 3 3-3"/>'),
+    relances: svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>'),
   };
-  const ONGLETS = [["", "Accueil", ICONES.accueil], ["copros", "Copros", ICONES.copros], ["agenda", "Agenda", ICONES.agenda], ["releves", "Relevés", ICONES.releves], ["base", "Base", ICONES.base]];
+  const ONGLETS = [["", "Accueil", ICONES.accueil], ["copros", "Copros", ICONES.copros], ["relances", "Relances", ICONES.relances], ["agenda", "Agenda", ICONES.agenda], ["releves", "Relevés", ICONES.releves]];
+  const ACTIF = { copro: "copros", taches: "", veille: "" }; // page affichée -> onglet mis en valeur (la base s'ouvre depuis l'en-tête)
   const route = () => {
     const [chemin, q] = (location.hash.slice(2) || "").split("?");
     const [page, arg] = chemin.split("/");
@@ -449,18 +551,21 @@
   };
   const afficher = () => {
     const r = route(), page = $("#m-page"), b = base();
-    $("#m-base").textContent = b && !vide() ? `base du ${(b.base_du ? new Date(b.base_du).toLocaleString("fr-FR") : b.fichier_du).slice(0, 16)}` : "";
-    $("#m-onglets").innerHTML = ONGLETS.map(([k, l, i]) => `<a href="#/${k}" class="${(r.page === "copro" ? "copros" : r.page === "taches" ? "" : r.page) === k ? "actif" : ""}"><span>${i}</span>${l}</a>`).join("");
+    const chip = $("#m-base");
+    chip.textContent = b && !vide() ? `base du ${(b.base_du ? new Date(b.base_du).toLocaleString("fr-FR") : b.fichier_du).slice(0, 16)}` : "charger la base";
+    chip.classList.toggle("actif", r.page === "base");
+    $("#m-onglets").innerHTML = ONGLETS.map(([k, l, i]) => `<a href="#/${k}" class="${(r.page in ACTIF ? ACTIF[r.page] : r.page) === k ? "actif" : ""}"${(r.page in ACTIF ? ACTIF[r.page] : r.page) === k ? ' aria-current="page"' : ""}><span>${i}</span>${l}</a>`).join("");
     if (vide() && !["base", "veille"].includes(r.page)) {
       page.innerHTML = `<div class="m-accueil-vide"><h1 class="m-h1">Bienvenue</h1><p>Chargez la sauvegarde OneDrive de K-BDD pour consulter vos copros sur ce téléphone.</p>
         <a class="m-bouton primaire" href="#/base">Charger la base</a></div>`;
       return;
     }
-    const vues = { "": vueAccueil, copros: () => vueCopros(r.params), copro: () => vueCopro(r.arg), taches: vueTaches, agenda: vueAgenda, releves: vueReleves, veille: vueVeille, base: vueBase };
+    const vues = { "": vueAccueil, copros: () => vueCopros(r.params), copro: () => vueCopro(r.arg), relances: () => vueRelances(r.params), taches: vueTaches, agenda: vueAgenda, releves: vueReleves, veille: vueVeille, base: vueBase };
     page.innerHTML = (vues[r.page] || vueAccueil)();
     window.scrollTo(0, 0);
     if (r.page === "copros") brancherCopros();
     if (r.page === "copro") brancherCopro();
+    if (r.page === "relances") brancherRelances();
     if (r.page === "base") brancherBase();
     brancherChargement();
     if (r.page === "releves") brancherReleves();

@@ -40,6 +40,32 @@
       budget: t ? v(t.budget) : Object.values(res).reduce((s, x) => s + x.budget, 0) };
   };
 
+  /** Charges et budget par clé de répartition d'un exercice (comptes de charges 6, hors travaux) : {clé: {code, nom, charges, budget}}. */
+  M.clesExercice = (numero, exercice) => {
+    const b = S.db.budgets[`${numero}|${exercice}`];
+    if (!b) return null;
+    const res = {}, rep = M.reperageTravaux(b);
+    for (const l of b.lignes) {
+      if (!l.compte || !l.cle || !/^6/.test(l.compte) || M.estTravaux(rep && l)) continue;
+      const x = res[l.cle] = res[l.cle] || { code: l.cle_code || "", nom: l.cle, charges: 0, budget: 0 };
+      x.charges += v(l.charges); x.budget += v(l.budget);
+    }
+    return res;
+  };
+  /** Fiabilité du budget par clé sur plusieurs exercices : [{code, nom, valeurs: [{exercice, charges, budget, ecart}], n (dernier exercice)}],
+      clés avec un budget ou des charges sur le dernier exercice, par code. ecart = charges / budget − 1 (null sans budget). */
+  M.fiabiliteParCle = (numero, exercices) => {
+    const parExo = exercices.map((e) => ({ exercice: e, cles: M.clesExercice(numero, e) || {} }));
+    const dernier = parExo[parExo.length - 1];
+    if (!dernier) return [];
+    return Object.values(dernier.cles).filter((x) => Math.abs(x.budget) >= 0.005 || Math.abs(x.charges) >= 0.005)
+      .map((x) => {
+        const valeurs = parExo.map((p) => { const y = p.cles[x.nom]; return y ? { exercice: p.exercice, charges: U.arrondi(y.charges, 2), budget: U.arrondi(y.budget, 2), ecart: y.budget > 0.005 ? U.arrondi(y.charges / y.budget - 1, 4) : null } : { exercice: p.exercice, charges: null, budget: null, ecart: null }; });
+        return { code: x.code, nom: x.nom, valeurs, n: valeurs[valeurs.length - 1] };
+      })
+      .sort((a, b) => String(a.code).localeCompare(String(b.code)) || a.nom.localeCompare(b.nom));
+  };
+
   const ratio = (a, b) => (b ? a / b - 1 : null);
   const mediane = (vals) => {
     const s = vals.filter((x) => x !== null && Number.isFinite(x)).sort((a, b) => a - b);
@@ -179,6 +205,7 @@
 
     // fiabilité : écart charges / budget par exercice, postes sous-estimés plusieurs années de suite
     const fiabilite = exercices.map((x) => ({ exercice: x.exercice, charges: x.charges, budget: x.budget, ecart: x.budget ? x.charges / x.budget - 1 : null }));
+    const fiabiliteCles = M.fiabiliteParCle(c.numero, exercices.map((x) => x.exercice));
     const sousEstimes = [];
     for (const p of cles) {
       if (p.startsWith("Produits")) continue;
@@ -212,7 +239,7 @@
     return { pv: M.bilanPv ? M.bilanPv(c, exo) : null, soldes: M.soldesCopro ? M.soldesCopro(c) : null, energie: M.consoExercices ? M.consoExercices(c, exo) : [],
       courbes: M.courbesPuissanceCopro ? M.courbesPuissanceCopro(c, exo.debut, exo.fin) : [],
       puissances: M.contratPdl && M.pdlCopro ? M.pdlCopro(c).pdl.map((p) => ({ rae: p.rae, site: p.reference || p.site, ...M.contratPdl(p.rae) })).filter((x) => x.ps) : [], exercices: exercices.map((x) => x.exercice), totaux: exercices.map((x) => ({ exercice: x.exercice, charges: x.charges, budget: x.budget })),
-      postes, fiabilite, sous_estimes: sousEstimes, comparaison, anomalies, contrats, total_contrats: totalContrats, unite, type: c.type || "",
+      postes, fiabilite, fiabilite_cles: fiabiliteCles, sous_estimes: sousEstimes, comparaison, anomalies, contrats, total_contrats: totalContrats, unite, type: c.type || "",
       raison_comparaison: comparaison ? "" : !c.type ? "type de copro non renseigné dans la fiche" : !q ? `nombre de ${unite === "m²" ? "m²" : "lots"} non renseigné dans la fiche`
         : !dernier ? "extraction de l'exercice manquante" : `moins de ${M.MIN_COMPARAISON} copros « ${c.type} » (${unite === "m²" ? "au m²" : "au lot"}) à comparer` };
   };
@@ -672,9 +699,19 @@
   const U = K.U, E = K.E, S = K.S, M = K.M;
   const ajouterMois = (iso, n) => { const d = new Date(`${iso.slice(0, 7)}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
   const finMois = (m) => { const d = new Date(`${ajouterMois(m, 1)}-01T12:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
+  /** Types d'échéances du calendrier repris tels quels dans Ma journée (les autres ont leur propre rappel : synthèses, balance, EDF, OPERAT,
+      états datés, registre) : relevé mensuel et rapprochements CIC, reportings et relevés de sous-compteurs, fin de mandat. */
+  M.TYPES_JOURNEE = ["rappro", "process", "mandat"];
+  /** Échéances du calendrier pour Ma journée : celles du jour, et celles des 3 derniers jours encore « à faire ». */
+  M.echeancesJournee = (aujourdhui = U.aujourdhui(), portefeuille = "") => {
+    const debut = U.decalerJours(aujourdhui, -3), nb = debut.slice(0, 7) === aujourdhui.slice(0, 7) ? 1 : 2;
+    return M.calendrier(debut.slice(0, 7), nb, portefeuille, aujourdhui)
+      .filter((x) => M.TYPES_JOURNEE.includes(x.type) && x.statut !== "faite" && (x.date === aujourdhui || (x.date >= debut && x.date < aujourdhui && x.statut === "a_faire")))
+      .map((x) => ({ ...x, retard: x.date < aujourdhui }));
+  };
   M.TYPES_CALENDRIER = {
     cloture: "Clôture d'exercice", synthese: "Synthèse des comptes", ag: "AG : approbation des comptes", process: "Reporting à récupérer",
-    mandat: "Fin de mandat de syndic", registre: "Registre des copropriétés", edf: "Consommations EDF", balance: "Balance générale", operat: "Déclaration OPERAT", rappro: "Rapprochements bancaires",
+    mandat: "Fin de mandat de syndic", etat_date: "État daté (vente d'un lot)", registre: "Registre des copropriétés", edf: "Consommations EDF", balance: "Balance générale", operat: "Déclaration OPERAT", rappro: "Rapprochements bancaires",
   };
   /** Échéances de « debut » (AAAA-MM) sur « nbMois » mois, pour le portefeuille : [{date, mois, type, titre, detail, copro, comptable, statut, lien}].
       Synthèse : le mois suivant la clôture ; AG : au plus tard 6 mois après la clôture (approbation des comptes). */
@@ -725,11 +762,13 @@
       if (M.premierOuvreDuMois) ajouter({ date: M.premierOuvreDuMois(m), type: "rappro", titre: "Télécharger le relevé mensuel CIC", detail: `relevé ${/^[ao]/.test(U.MOIS[(mm + 10) % 12]) ? "d'" : "de "}${U.MOIS[(mm + 10) % 12]} (CFONB) → contrôle et validation dans K-BDD, page Virements CIC`, lien: "#/virements" });
       if (M.coprosGtb && M.coprosGtb().length && M.premierOuvreDuMois) ajouter({ date: M.premierOuvreDuMois(m), type: "process", titre: "Exporter la GTB Daikin Cloud Plus",
         detail: `consommations ${/^[ao]/.test(U.MOIS[(mm + 10) % 12]) ? "d'" : "de "}${U.MOIS[(mm + 10) % 12]} (${M.coprosGtb().map((c) => c.numero).join(", ")}) → onglet GTB de la copro`, lien: `#/gtb?copro=${encodeURIComponent(M.coprosGtb()[0].numero)}` });
-      ajouter({ date: `${m}-20`, type: "balance", titre: "Importer la balance générale", detail: "GENERALE.csv → RESSOURCES\\BALANCES", lien: "#/attente" });
+      ajouter({ date: `${m}-20`, type: "balance", statut: M.balanceFaitePour && M.balanceFaitePour(`${m}-20`) ? "faite" : `${m}-20` <= aujourdhui ? "a_faire" : "a_venir", titre: "Importer la balance générale", detail: "GENERALE.csv → RESSOURCES\\BALANCES", lien: "#/attente" });
       ajouter({ date: finMois(m), type: "rappro", titre: "Rapprochements bancaires du mois", detail: "relevés au dernier jour du mois · CONTROLE RAPPRO", lien: "#/rapprochement" });
       if (mm === Number((M.ECHEANCE_OPERAT || "09-30").slice(0, 2)) && S.copros().some((c) => c.actif && M.soumisDecret && M.soumisDecret(c)))
         ajouter({ date: `${an}-${M.ECHEANCE_OPERAT || "09-30"}`, type: "operat", titre: `Déclaration OPERAT ${an - 1}`, detail: "consommations de l'année précédente, copros au décret tertiaire", lien: "#/decret" });
     }
+    // états datés : date de préparation et signature de la vente
+    if (M.evenementsEtatsDates) for (const x of M.evenementsEtatsDates(aujourdhui, (e) => { const c = S.copro(e.copro); return !c || M.dansPortefeuille(c, portefeuille); })) ajouter(x);
     return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || String(a.copro || "").localeCompare(String(b.copro || "")));
   };
   /** Fichier iCalendar (Outlook) des échéances : une journée entière par échéance. */

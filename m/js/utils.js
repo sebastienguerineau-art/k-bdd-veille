@@ -35,6 +35,14 @@
     const n = Number(s);
     return Number.isFinite(n) ? n : null;
   };
+  /** Nombre tapé dans un champ : null si vide, false si non reconnu (lettres, séparateurs à l'anglaise « 12,345.67 » ambigus), sinon la valeur. */
+  U.lireNombreSaisi = (v) => {
+    const s = String(v ?? "").replace(/[\s\u00a0\u202f€]/g, "");
+    if (!s) return null;
+    if (/,\d*\./.test(s)) return false; // virgule puis point : 1,234.56 ou 1,234 et 56 ? on ne devine pas
+    const x = U.nombreFr(s);
+    return x === null ? false : x;
+  };
   // formateurs mis en cache : toLocaleString() recrée un formateur à chaque appel (coûteux sur les grands tableaux)
   const formateurs = new Map();
   const formateur = (d) => {

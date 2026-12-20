@@ -1,5 +1,5 @@
 /* Contrôle des comptes de bilan à partir des balances ICS (RESSOURCES\BALANCES\<n° copro>.csv, ou édition globale) :
-   avance de trésorerie (103), fonds travaux (105, copros d'habitation), comptes d'attente 46 à 49 (soldes à justifier),
+   avance de trésorerie (103), fonds travaux (105, copros d'habitation), comptes d'attente 409 et 46 à 49 (soldes à justifier),
    soldes des copropriétaires (45) rapprochés des relances. Chaque import et chaque justification est historisé. */
 (function (K) {
   "use strict";
@@ -41,6 +41,7 @@
     const b = S.db.bilan;
     if (!b.sections) b.sections = {};             // édition globale : dernière balance de chaque section « Total <nom ICS> »
     if (!b.correspondances) b.correspondances = {}; // nom de section -> { copro, valide }
+    if (!b.soldes_coproprietaires) b.soldes_coproprietaires = {}; // n° copro -> [{date, soldes: {n° copropriétaire: solde (débiteur positif)}}], 24 balances au plus
     return b;
   };
   const journal = (copro, type, texte) => {
@@ -51,9 +52,18 @@
 
   // ------------------------------------------------------------------ calculs
   M.COMPTE_ARRONDIS = /ARRONDI/;
-  /** Comptes 46 à 49 hors contrôle : arrondis de répartition et 471006 « répartition en cours » (compte temporaire avant clôture). */
-  M.estAttente = (x) => /^4[6-9]/.test(x.compte) && !M.COMPTE_ARRONDIS.test(U.normaliser(x.libelle))
+  /** Comptes d'attente : 409 (fournisseurs débiteurs : avances, avoirs à recevoir) et 46 à 49 ; hors contrôle : arrondis de répartition
+      et 471006 « répartition en cours » (compte temporaire avant clôture). */
+  M.estAttente = (x) => /^(409|4[6-9])/.test(x.compte) && !M.COMPTE_ARRONDIS.test(U.normaliser(x.libelle))
     && !/^471006/.test(x.compte) && !/REPARTITION EN COURS/.test(U.normaliser(x.libelle));
+  /** 9997 : pas une copro, le « fourre-tout » qui sert de stockage pour le compte commun. Sa section de la balance générale est
+      reconnue d'office et ses comptes d'attente sont contrôlés à part (hors contrôle des comptes des copropriétés). */
+  M.COMPTE_COMMUN = "9997";
+  M.estCompteCommun = (numero) => String(numero || "") === M.COMPTE_COMMUN;
+  M.compteCommun = () => ({ ...(S.copro(M.COMPTE_COMMUN) || {}), numero: M.COMPTE_COMMUN, nom: "Compte commun (fourre-tout)", type: "", actif: true, compte_commun: true });
+  /** Fiche servant au contrôle d'un n° de balance : la copro, ou le compte commun 9997. */
+  M.coproBilan = (numero) => (M.estCompteCommun(numero) ? M.compteCommun() : S.copro(numero));
+  M.sectionCompteCommun = (nom) => new RegExp(`(^|[^0-9])C?${M.COMPTE_COMMUN}([^0-9]|$)`).test(U.normaliser(nom));
   M.estHabitation = (c) => /HAB/.test(U.normaliser(c && c.type));
   /** Contrôles d'une balance : avances (montants positifs = au crédit), attente non soldés, copropriétaires. */
   M.controlerBalance = (comptes) => {
@@ -68,6 +78,19 @@
     };
   };
 
+  /** Fonds travaux placé sur le livret : théorique = 105 (au crédit), réel / rapproché = 502100 (au débit) ; écart = théorique − réel.
+      statut : "ok" (écart < 1 €), "a_verser" (livret en dessous du 105), "excedent" (livret au-dessus). null sans 105 ni 502100. */
+  M.COMPTE_LIVRET_FT = /^502100/;
+  M.TOLERANCE_LIVRET_FT = 1;
+  M.controleLivretFt = (comptes) => {
+    const theorique = U.arrondi(comptes.filter((x) => /^105/.test(x.compte)).reduce((t, x) => t - x.solde, 0), 2);
+    const lignes = comptes.filter((x) => M.COMPTE_LIVRET_FT.test(x.compte));
+    if (nul(theorique) && !lignes.length) return null;
+    const reel = U.arrondi(lignes.reduce((t, x) => t + x.solde, 0), 2), ecart = U.arrondi(theorique - reel, 2);
+    const statut = Math.abs(ecart) < M.TOLERANCE_LIVRET_FT ? "ok" : ecart > 0 ? "a_verser" : "excedent";
+    return { theorique, reel, ecart, statut, sans_compte: !lignes.length, comptes: lignes.map((x) => x.compte) };
+  };
+
   /** Enregistre la balance d'une copro ; nouvel état historisé seulement si le contenu a changé. */
   M.enregistrerBalance = (numero, comptes, { fichier = "", date = U.aujourdhui(), section = "" } = {}) => {
     const e = etat();
@@ -76,7 +99,10 @@
     const avant = e.balances[numero];
     // balance individuelle et édition globale dans le même dossier : la plus récente l'emporte
     if (avant && avant.date > date) return { nouveau: false, ctl: M.controlerBalance(avant.comptes), ignoree: true };
+    // balance importée avant l'historique des soldes : gardée comme point de départ avant d'être remplacée
+    if (avant && !(e.soldes_coproprietaires[numero] || []).length) M.noterSoldesCoproprietaires(numero, avant.comptes, avant.date);
     e.balances[numero] = { numero, fichier, date, importe_le: U.horodatage(), comptes, signature, ...(section ? { section } : {}) };
+    M.noterSoldesCoproprietaires(numero, comptes, date);
     if (avant && avant.signature === signature) return { nouveau: false, ctl };
     const hist = e.historique[numero] = e.historique[numero] || [];
     hist.push({ date, le: U.horodatage(), fichier, avance: ctl.avance, fonds_travaux: ctl.fonds_travaux,
@@ -90,6 +116,40 @@
     journal(numero, "balance", `Balance ${fichier || ""} du ${U.jjmmaaaa(date)} : ${ctl.attente.length} compte(s) d'attente non soldé(s)`
       + `${soldes.length ? ` · soldé(s) depuis la précédente : ${soldes.join(", ")}` : ""}`);
     return { nouveau: true, ctl };
+  };
+
+  // ------------------------------------------------------------------ soldes des copropriétaires d'une balance à l'autre (relances, protocoles)
+  /** Soldes des comptes copropriétaires (45…, n° du copropriétaire = 4 derniers chiffres) d'une balance, gardés par date (24 balances au plus). */
+  M.noterSoldesCoproprietaires = (numero, comptes, date) => {
+    const soldes = {};
+    for (const x of comptes || []) if (/^45/.test(x.compte)) soldes[x.compte.slice(-4)] = U.arrondi(v(soldes[x.compte.slice(-4)]) + v(x.solde), 2);
+    if (!Object.keys(soldes).length) return;
+    const t = (etat().soldes_coproprietaires[numero] = (etat().soldes_coproprietaires[numero] || []).filter((x) => x.date !== date));
+    t.push({ date, soldes });
+    t.sort((a, b) => a.date.localeCompare(b.date));
+    if (t.length > 24) t.splice(0, t.length - 24);
+  };
+  /** Soldes d'un copropriétaire (« 9226-0002 ») selon les balances : [{date, solde}] du plus ancien au plus récent.
+      Balances importées avant cet historique : la dernière balance en base sert de point de départ. */
+  M.soldesBalanceCoproprietaire = (cle) => {
+    const m = String(cle || "").match(/^(\d{4})-(\d{4})$/);
+    if (!m) return [];
+    const e = etat(), hist = e.soldes_coproprietaires[m[1]] || [];
+    const res = hist.filter((x) => m[2] in x.soldes).map((x) => ({ date: x.date, solde: x.soldes[m[2]] }));
+    const b = e.balances[m[1]];
+    if (b && !hist.some((x) => x.date === b.date)) {
+      const comptes = (b.comptes || []).filter((x) => /^45/.test(x.compte) && x.compte.slice(-4) === m[2]);
+      if (comptes.length) res.push({ date: b.date, solde: U.arrondi(comptes.reduce((t, x) => t + v(x.solde), 0), 2) });
+      res.sort((a, c) => a.date.localeCompare(c.date));
+    }
+    return res;
+  };
+  /** Dernier solde connu d'un copropriétaire dans les balances : {date, solde} ou null. */
+  M.soldeBalance = (cle) => { const l = M.soldesBalanceCoproprietaire(cle); return l.length ? l[l.length - 1] : null; };
+  /** Première balance datée du jour donné ou après, et la balance précédente : {date, solde, precedent: {date, solde} | null} ou null. */
+  M.soldeBalanceApres = (cle, date) => {
+    const l = M.soldesBalanceCoproprietaire(cle), i = l.findIndex((x) => x.date >= date);
+    return i < 0 ? null : { ...l[i], precedent: i > 0 ? l[i - 1] : null };
   };
 
   /** Import d'un fichier balance : « 9226.csv » (une copro) ou édition globale (copros reconnues par le nom de leur total). */
@@ -112,7 +172,11 @@
         const e = etat();
         e.sections[s.nom] = { comptes: s.comptes, date: date || U.aujourdhui(), fichier };
         // 1. nom ICS validé dans la fiche de la copro : correspondance sûre
-        const sure = copros.find((x) => x.nom_ics_valide && U.normaliser(x.nom_ics) === n);
+        // 0. compte commun 9997 (pas une copro) : reconnu par son numéro
+        if (M.sectionCompteCommun(s.nom) || (e.correspondances[s.nom] && e.correspondances[s.nom].valide && M.estCompteCommun(e.correspondances[s.nom].copro))) {
+          e.correspondances[s.nom] = { copro: M.COMPTE_COMMUN, valide: true }; enregistrer(M.COMPTE_COMMUN, s.comptes, s.nom); continue;
+        }
+        const sure = copros.find((x) => !M.estCompteCommun(x.numero) && x.nom_ics_valide && U.normaliser(x.nom_ics) === n);
         if (sure) { e.correspondances[s.nom] = { copro: sure.numero, valide: true }; enregistrer(sure.numero, s.comptes, s.nom); continue; }
         // 2. correspondance déjà validée sur la page Comptes d'attente
         const deja = e.correspondances[s.nom];
@@ -151,14 +215,14 @@
   /** Confirme (ou corrige) la copro d'une section de l'édition globale : son nom ICS est validé dans la fiche. */
   M.validerCorrespondance = (section, numero) => {
     const e = etat(), avant = e.correspondances[section] || {};
-    const c = S.copro(numero);
+    const c = M.coproBilan(numero);
     if (!c) throw new Error("Copro introuvable.");
     if (avant.copro && avant.copro !== numero && e.balances[avant.copro] && e.balances[avant.copro].section === section) {
       delete e.balances[avant.copro]; // balance attribuée à tort
       journal(avant.copro, "balance", `Balance « ${section} » retirée : elle concerne ${numero}`);
     }
     for (const x of S.copros()) if (x.nom_ics_valide && x.numero !== numero && U.normaliser(x.nom_ics) === U.normaliser(section)) x.nom_ics_valide = false;
-    c.nom_ics = section; c.nom_ics_valide = true;
+    if (!c.compte_commun) { c.nom_ics = section; c.nom_ics_valide = true; }
     e.correspondances[section] = { copro: numero, valide: true };
     const sec = e.sections[section];
     if (sec && (!e.balances[numero] || e.balances[numero].section === section || e.balances[numero].date <= sec.date)) {
@@ -251,7 +315,7 @@
     return {
       date: b.date, fichier: b.fichier, importe_le: b.importe_le, habitation: hab,
       avance: ctl.avance, fonds_travaux: hab ? ctl.fonds_travaux : null, sans_avance: sansAvance, sans_fonds: sansFonds, proposition_avance: proposition,
-      solde_105: ctl.fonds_travaux, sans_compte_ft: sansCompteFt, compte_ft: compteFt ? { libelle: compteFt.libelle, solde: compteFt.solde_releve, date: compteFt.date_releve } : null,
+      solde_105: ctl.fonds_travaux, livret_ft: M.controleLivretFt(b.comptes), sans_compte_ft: sansCompteFt, compte_ft: compteFt ? { libelle: compteFt.libelle, solde: compteFt.solde_releve, date: compteFt.date_releve } : null,
       attente, a_justifier: attente.filter((x) => !x.justif), debiteurs: ctl.debiteurs, crediteurs: ctl.crediteurs,
       total_debiteurs: U.arrondi(ctl.debiteurs.reduce((t, x) => t + x.solde, 0), 2),
       commentaires: [
@@ -277,14 +341,30 @@
   };
 
   /** Rappel : balance générale à importer vers le 20 du mois quand la dernière date de plus de 30 jours. */
+  /** Date du dernier import de la balance générale (AAAA-MM-JJ) ou "". */
+  M.balanceGeneraleLe = () => etat().generale_le || "";
+  /** Échéance mensuelle de la balance générale (celle du calendrier) : le 20 du mois, ou le 20 du mois précédent avant le 20. */
+  M.echeanceBalanceGenerale = (aujourdhui = U.aujourdhui()) => {
+    if (Number(aujourdhui.slice(8, 10)) >= 20) return `${aujourdhui.slice(0, 7)}-20`;
+    const d = new Date(`${aujourdhui.slice(0, 7)}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1);
+    return `${d.toISOString().slice(0, 7)}-20`;
+  };
+  /** Un import fait dans les 5 jours avant l'échéance (à partir du 15) compte pour elle ; un import du début du mois, non. */
+  M.TOLERANCE_BALANCE_JOURS = 5;
+  M.balanceFaitePour = (echeance, der = etat().generale_le || "") => !!der && der >= U.decalerJours(echeance, -M.TOLERANCE_BALANCE_JOURS);
+  /** Rappel de Ma journée : à partir du 20 du mois, tant que la balance générale de cette échéance n'est pas importée
+      (même règle que le calendrier). Jamais importée : à partir du 20 seulement. */
   M.rappelBalanceGenerale = (aujourdhui = U.aujourdhui()) => {
-    const der = etat().generale_le || "";
+    const der = etat().generale_le || "", echeance = M.echeanceBalanceGenerale(aujourdhui);
+    if (!der && Number(aujourdhui.slice(8, 10)) < 20) return null;
+    if (M.balanceFaitePour(echeance, der)) return null;
     const jours = der ? Math.round((new Date(aujourdhui) - new Date(der)) / 86400000) : null;
-    if (Number(aujourdhui.slice(8, 10)) < 20 || (jours !== null && jours <= 30)) return null;
-    return { derniere: der, jours };
+    return { derniere: der, jours, echeance };
   };
 
   /** Vue d'ensemble pour la page « Comptes d'attente ». */
-  M.controleAttente = (portefeuille = "") => S.copros().filter((c) => c.actif && M.dansPortefeuille(c, portefeuille))
+  M.controleAttente = (portefeuille = "") => S.copros().filter((c) => c.actif && !M.estCompteCommun(c.numero) && M.dansPortefeuille(c, portefeuille))
     .map((c) => ({ c, b: M.bilanCopro(c) })).filter((x) => x.b);
+  /** Compte commun 9997 : ses comptes d'attente, contrôlés hors portefeuille. null sans balance. */
+  M.controleCompteCommun = () => { const c = M.compteCommun(), b = M.bilanCopro(c); return b ? { c, b } : null; };
 })(globalThis.K = globalThis.K || {});

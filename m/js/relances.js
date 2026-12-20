@@ -13,16 +13,41 @@
   M.DELAI_RS_MED = 15;    // jours après une relance simple sans paiement : mise en demeure
   M.SEUIL_CONTENTIEUX = 500; // solde à partir duquel une MED restée sans effet part au contentieux
   M.SEUIL_RELANCE = 15;   // en dessous : pas de relance
-  M.ETAPES_RELANCE = { rs: "Relance simple", med: "Mise en demeure", med2: "Nouvelle mise en demeure", contentieux: "Contentieux", attendre: "Attendre", suivre: "Suivre", aucune: "Aucune" };
+  M.ETAPES_RELANCE = { pj: "Protection juridique", protocole: "Protocole en cours", rs: "Relance simple", med: "Mise en demeure", med2: "Nouvelle mise en demeure", contentieux: "Contentieux", en_contentieux: "Contentieux en cours", attendre: "Attendre", suivre: "Suivre", aucune: "Aucune" };
+  /** Note de suivi signalant un dossier déjà au contentieux (huissier, avocat, injonction, tribunal…). */
+  M.RE_CONTENTIEUX = /contentieux|huissier|commissaire de justice|avocat|injonction|tribunal|assignation|jugement/i;
+  M.RE_ECHEANCIER = /[ée]ch[ée]ancier|accord|plan d.apurement/i;
+  /** Recouvrement déjà engagé : protocole en cours (non dénoncé), dossier à la protection juridique, contentieux ou échéancier noté.
+      La mise en demeure n'est alors plus « à relancer ». */
+  M.recouvrementEngage = (cle, note = "") => {
+    if (cle && K.M.dossierPJ && K.M.dossierPJ(cle)) return "pj";
+    const pr = cle && K.M.protocoleActif ? K.M.protocoleActif(cle) : null;
+    if (pr && pr.statut !== "defaut") return "protocole";
+    if (M.RE_CONTENTIEUX.test(note || "")) return "contentieux";
+    if (M.RE_ECHEANCIER.test(note || "")) return "echeancier";
+    return "";
+  };
   const plusJours = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   /** Prochaine étape proposée pour un débiteur : relance simple → mise en demeure → contentieux, selon l'historique et l'évolution du solde. */
   M.prochaineEtapeRelance = (l, aujourdhui = U.aujourdhui(), rsConnues = true) => {
     const e = (code, detail, des = "") => ({ code, libelle: M.ETAPES_RELANCE[code], detail, des });
     if (l.sorti) return e("aucune", "soldé ou plus relançable");
+    // dossier transmis à la protection juridique (js/pj.js) : suivi par la CFDP
+    const pj = K.M.dossierPJ && l.cle ? K.M.dossierPJ(l.cle) : null;
+    if (pj) return e("pj", `dossier transmis à la protection juridique (${(K.M.PJ_AGENCES || {})[pj.agence] || "CFDP"}) le ${U.jjmmaaaa(pj.transmis_le)} : suivi par l'agence`);
+    // protocole d'accord en cours (js/protocole.js) : suivi des échéances ; non respecté : mise en demeure avant déchéance du terme
+    const pr = K.M.protocoleActif && l.cle ? K.M.protocoleActif(l.cle) : null;
+    if (pr) {
+      if (pr.statut === "defaut") return e("med2", `protocole du ${U.jjmmaaaa(pr.cree_le)} non respecté : mise en demeure avant déchéance du terme`);
+      const pe = K.M.etatProtocole(pr, aujourdhui);
+      return e("protocole", `${pe.payees}/${pr.echeances.length} échéance(s) payée(s)${pe.prochaine ? ` · prochaine le ${U.jjmmaaaa(pe.prochaine.date)}` : ""}`);
+    }
     if (v(l.solde) < M.SEUIL_RELANCE) return e("aucune", "solde faible");
-    if (/[ée]ch[ée]ancier|accord|plan d.apurement/i.test(l.note || "")) return e("suivre", "échéancier : surveiller les versements");
+    if (M.RE_CONTENTIEUX.test(l.note || "")) return e("en_contentieux", "noté dans le suivi : dossier transmis (huissier, avocat), plus de relance amiable");
+    if (M.RE_ECHEANCIER.test(l.note || "")) return e("suivre", "échéancier : surveiller les versements");
     if (l.nb_med) {
       if (l.delai_med < M.DELAI_SUIVI_MED) return e("attendre", `délai de la mise en demeure du ${U.jjmmaaaa(l.derniere_med)}`, plusJours(l.derniere_med, M.DELAI_SUIVI_MED));
+      if (l.paye_balance) return e("suivre", `paiement vu dans la balance du ${U.jjmmaaaa(l.balance.date)} (solde ${U.euro(l.balance.solde)})`);
       if (l.a_relancer) return v(l.solde) >= M.SEUIL_CONTENTIEUX ? e("contentieux", `MED du ${U.jjmmaaaa(l.derniere_med)} sans effet : transmettre (huissier, avocat)`)
         : e("med2", `MED du ${U.jjmmaaaa(l.derniere_med)} sans effet, solde sous ${M.SEUIL_CONTENTIEUX} €`);
       return e("suivre", "paiement reçu depuis la mise en demeure");
@@ -121,21 +146,32 @@
       const ref = g || rar || rs || gp;
       const meds = anterieures.filter((c) => c.RAR && c.RAR[cle]).map((c) => ({ date: c.date, solde: c.RAR[cle].solde, frais: c.RAR[cle].frais }));
       const rss = anterieures.filter((c) => c.RS && c.RS[cle]).map((c) => c.date);
-      const solde = g ? g.solde : rar || rs ? (rar || rs).solde + v((rar || rs).frais) : 0;
+      const soldeRelance = g ? g.solde : rar || rs ? (rar || rs).solde + v((rar || rs).frais) : 0;
       const derniereMed = meds[meds.length - 1] || null;
       // solde depuis la dernière MED : la MED donne le solde hors frais au jour de l'envoi
       const soldeMed = derniereMed ? derniereMed.solde + v(derniereMed.frais) : null;
-      const action = rar ? "MED" : rs ? "RS" : g ? "aucune" : "sortie";
+      // « sorti » : absent du GLOBAL de la campagne alors qu'il figurait dans le précédent. Un débiteur relancé ce jour-là (RAR ou RS)
+      // n'est jamais sorti, et sans GLOBAL importé pour la campagne personne ne l'est (on ne peut pas le savoir).
+      const sorti = !!cur.GLOBAL && !g && !!gp && !rar && !rs;
+      const action = rar ? "MED" : rs ? "RS" : g ? "aucune" : sorti ? "sortie" : "aucune";
       const delaiMed = derniereMed ? jours(derniereMed.date, aujourdhui) : null;
+      // balance générale (js/bilan.js) : dernier solde du copropriétaire ; plus récente que la campagne, elle montre les paiements depuis
+      const bal = K.M.soldeBalance ? K.M.soldeBalance(cle) : null, balRecente = !!bal && bal.date > cur.date;
+      // base de travail : le solde de la balance quand elle est plus récente que la campagne, sinon celui de la campagne
+      const solde = balRecente ? bal.solde : soldeRelance;
+      const note = M.noteRelance(cle), engage = M.recouvrementEngage(cle, note);
+      const payeBalance = !!(balRecente && soldeMed !== null && bal.solde < soldeMed - 0.01);
       return {
         cle, copro: ref.copro, immeuble: ref.immeuble, compte: ref.compte, nom: ref.nom,
-        solde, solde_prec: gp ? gp.solde : null, mouvement: prec ? U.arrondi(solde - (gp ? gp.solde : 0), 2) : null,
-        nouveau: !!prec && !gp, sorti: !g && !!gp, action, frais: rar ? rar.frais : rs ? rs.frais : 0,
+        solde, solde_relance: soldeRelance, solde_source: balRecente ? "balance" : "relance", solde_prec: gp ? gp.solde : null, mouvement: prec ? U.arrondi(solde - (gp ? gp.solde : 0), 2) : null,
+        nouveau: !!prec && !gp, sorti, action, frais: rar ? rar.frais : rs ? rs.frais : 0,
         meds, nb_med: meds.length, derniere_med: derniereMed ? derniereMed.date : "", delai_med: delaiMed,
         rss, derniere_rs: rss[rss.length - 1] || "",
         // MED envoyée depuis plus de N jours sans que le solde ait baissé : à relancer
-        a_relancer: !!(derniereMed && g && delaiMed >= M.DELAI_SUIVI_MED && soldeMed !== null && solde >= soldeMed - 0.01),
-        note: M.noteRelance(cle),
+        a_relancer: !!(derniereMed && !sorti && delaiMed >= M.DELAI_SUIVI_MED && soldeMed !== null && solde >= soldeMed - 0.01 && !payeBalance && !engage),
+        recouvrement: engage,
+        balance: bal, ecart_balance: balRecente && g ? U.arrondi(bal.solde - soldeRelance, 2) : null, paye_balance: payeBalance,
+        note,
       };
     }).map((l) => ({ ...l, etape: M.prochaineEtapeRelance(l, aujourdhui, anterieures.some((c) => c.RS)) })).sort((a, b) => a.copro.localeCompare(b.copro) || b.solde - a.solde);
     const somme = (l, k) => l.reduce((t, x) => t + v(x[k]), 0);
@@ -160,7 +196,8 @@
     if (!camps.length) return null;
     const s = M.suiviRelances(camps[camps.length - 1].date, aujourdhui);
     const dans = (l) => { const c = S.copro(l.copro); return !portefeuille || (c && M.dansPortefeuille(c, portefeuille)); };
-    const lignes = s.lignes.filter((l) => !l.sorti && dans(l));
+    // soldes à zéro ou créditeurs (base de travail : balance plus récente, sinon campagne) : plus suivis
+    const lignes = s.lignes.filter((l) => !l.sorti && dans(l) && v(l.solde) > 0.005);
     // débiteurs encore présents ayant reçu au moins une MED, la plus ancienne d'abord
     const meds = lignes.filter((l) => l.nb_med).sort((a, b) => b.delai_med - a.delai_med || b.solde - a.solde);
     return { date: s.campagne.date, med: meds.length, a_relancer: lignes.filter((l) => l.a_relancer).length,

@@ -166,6 +166,77 @@
     }
     return res;
   };
+  /** Nom du fichier d'un extrait rangé (« 9234 FT », « 2026-10 ») -> {copro, annee, base: « 9234 CIC 10 2026 FT »} (extension non comprise) ; null si la clé est invalide. */
+  M.fichierExtraitCic = (cle, mois) => {
+    const c = String(cle || "").match(/^(\d{4})( FT)?$/), m = String(mois || "").match(/^(\d{4})-(\d{2})$/);
+    return c && m ? { copro: c[1], annee: m[1], base: M.nomCodifieCic(c[1], m[2], m[1], !!c[2]) } : null;
+  };
+  /** Lecture d'un extrait de compte CIC en PDF (texte de pdf.js : [[{s, x, y, w}]] par page, y vers le haut) :
+      {compte, copro, ouverture: {date, solde}, fin: {date, solde}, debits, credits, calcule, coherent, anomalies}.
+      Soldes signés : créditeur positif, débiteur négatif (libellé « SOLDE CREDITEUR | DEBITEUR AU jj/mm/aaaa », montant sur la même ligne).
+      Ouverture = premier solde du relevé, fin = dernier ; « Total des mouvements » : débit et crédit d'après les colonnes « Débit » / « Crédit »
+      (montants alignés à droite sous leur en-tête). Fonction pure (tests/virements.test.js). */
+  M.lireReleveCicPdf = (pages) => {
+    const soldes = [], res = { compte: "", copro: "", ouverture: null, fin: null, debits: null, credits: null, calcule: null, coherent: null, anomalies: [] };
+    (pages || []).forEach((items0, p) => {
+      const items = (items0 || []).filter((i) => String(i.s || "").trim()).map((i) => ({ ...i, s: String(i.s), w: i.w || 0 }));
+      const texte = (it) => U.sansAccents(it.s).toUpperCase();
+      for (const it of items) {
+        const c = texte(it).match(/N[°O]\s*(\d{11})\b/), t = texte(it).match(/TITULAIRE\(S\)\s*:\s*(\d{4})\b/);
+        if (c && !res.compte) res.compte = c[1];
+        if (t && !res.copro) res.copro = t[1];
+      }
+      const enTete = (mot) => items.find((it) => new RegExp(`^${mot}\\b`).test(texte(it)));
+      const deb = enTete("DEBIT"), cre = enTete("CREDIT");
+      const montantsLigne = (lib) => items.filter((it) => it !== lib && Math.abs(it.y - lib.y) <= 4 && it.x > lib.x && K.M.montantsTexte(it.s).length === 1 && !/[A-Za-z]/.test(it.s))
+        .map((it) => ({ v: K.M.montantsTexte(it.s)[0], droite: it.x + it.w, x: it.x })).sort((a, b) => a.x - b.x);
+      const colonne = (m) => (deb && cre ? (Math.abs(m.droite - (deb.x + deb.w)) <= Math.abs(m.droite - (cre.x + cre.w)) ? "debit" : "credit") : "");
+      for (const it of items) {
+        const m = texte(it).match(/SOLDE (CREDITEUR|DEBITEUR) AU (\d{2})\/(\d{2})\/(\d{4})/);
+        if (m) {
+          const ms = montantsLigne(it), v = ms.length ? ms[ms.length - 1] : null;
+          soldes.push({ p, y: it.y, date: `${m[4]}-${m[3]}-${m[2]}`, sens: m[1], v: v ? v.v : null, col: v ? colonne(v) : "" });
+        }
+        if (/^TOTAL DES MOUVEMENTS/.test(texte(it))) {
+          const ms = montantsLigne(it);
+          if (ms.length === 2) { res.debits = ms[0].v; res.credits = ms[1].v; }
+          else if (ms.length === 1) { if (colonne(ms[0]) === "credit") { res.credits = ms[0].v; res.debits = 0; } else { res.debits = ms[0].v; res.credits = 0; } }
+        }
+      }
+    });
+    soldes.sort((a, b) => a.p - b.p || b.y - a.y);
+    const signe = (x) => (x.v === null ? null : x.sens === "DEBITEUR" ? -x.v : x.v);
+    const vers = (x) => (x ? { date: x.date, solde: signe(x) } : null);
+    if (soldes.length) res.fin = vers(soldes[soldes.length - 1]);
+    if (soldes.length > 1) res.ouverture = vers(soldes[0]);
+    for (const x of soldes) if (x.col && x.col !== (x.sens === "DEBITEUR" ? "debit" : "credit")) res.anomalies.push(`solde du ${U.jjmmaaaa(x.date)} : montant dans la colonne ${x.col === "debit" ? "Débit" : "Crédit"} pour un solde ${x.sens.toLowerCase()}`);
+    if (!res.fin || res.fin.solde === null) res.anomalies.push("solde de fin de période introuvable");
+    else if (res.ouverture && res.ouverture.solde !== null && res.debits !== null && res.credits !== null) {
+      res.calcule = Math.round((res.ouverture.solde - res.debits + res.credits) * 100) / 100;
+      res.coherent = Math.abs(res.calcule - res.fin.solde) < 0.005;
+      if (!res.coherent) res.anomalies.push(`solde de fin ${U.euro(res.fin.solde)} ≠ ouverture − débits + crédits (${U.euro(res.calcule)})`);
+    }
+    return res;
+  };
+  /** Soldes de fin lus dans les extraits PDF : S.db.extraits_soldes[« 9234 » | « 9234 FT »][« 2026-10 »] = {solde, date, compte, coherent, lu_le}. */
+  M.noterSoldeExtrait = (cle, mois, lu, le = U.aujourdhui()) => {
+    if (!cle || !mois || !lu || !lu.fin || lu.fin.solde === null) return null;
+    const t = (S.db.extraits_soldes = S.db.extraits_soldes || {});
+    const e = { solde: lu.fin.solde, date: lu.fin.date, compte: lu.compte || "", coherent: lu.coherent, lu_le: le };
+    (t[cle] = t[cle] || {})[mois] = e;
+    return e;
+  };
+  M.soldeExtrait = (cle, mois) => (((S.db.extraits_soldes || {})[cle] || {})[mois]) || null;
+  /** Solde de l'extrait PDF comparé au solde relevé du CONTROLE RAPPRO (même date) : null si pas comparable, sinon {ecart} (0 = identique). */
+  M.ecartSoldeExtrait = (extrait, ligneRappro) => {
+    if (!extrait || !ligneRappro || extrait.date !== ligneRappro.date_releve || typeof ligneRappro.solde_releve !== "number") return null;
+    return { ecart: Math.round((extrait.solde - ligneRappro.solde_releve) * 100) / 100 };
+  };
+  /** Mois de l'extrait d'après le nom codifié (« 9234 CIC 10 2026 FT.pdf ») : {cle: « 9234 FT », mois: « 2026-10 »} ou null. */
+  M.extraitCodifie = (nom) => {
+    const m = String(nom).match(/^(\d{4}) CIC (\d{2}) (\d{4})( FT)?\.pdf$/i);
+    return m ? { cle: `${m[1]}${m[4] ? " FT" : ""}`, mois: `${m[3]}-${m[2]}` } : null;
+  };
   /** État du dernier extrait d'un compte : « ok » (mois précédent ou plus récent), « retard » (un mois de retard), « alerte » (plus), « absent ». */
   M.etatDernierExtrait = (mois, aujourdhui = U.aujourdhui()) => {
     if (!mois) return "absent";
@@ -226,8 +297,8 @@
     .sort((a, b) => (b.date_fin || "").localeCompare(a.date_fin || "") || b.exercice.localeCompare(a.exercice)).map((b) => b.exercice);
 
   // ------------------------------------------------------------------ travaux votés en AG (hors charges courantes)
-  /** Ligne de travaux : uniquement les lignes comprises dans un bloc « * * AG … * * » … « * * Total AG … --> » de l'extraction
-      (repérées à la lecture du CSV). Aucune déduction par n° de compte ou par libellé. */
+  /** Ligne de travaux : lignes d'une clé de code 7100 ou plus, ou comprises dans un bloc « * * AG … * * » … « * * Total AG … --> »
+      de l'extraction (repérage : I.blocsTravaux). Pas de déduction par libellé. */
   M.estTravaux = (l) => !!(l && l.compte && l.travaux);
   M.reperageTravaux = (f) => { if (f && f.lignes) K.I.blocsTravaux(f.lignes); return f; }; // blocs sans compte 67 : pas des travaux
   const COLONNES = ["budget", "charges", "budget_n1", "budget_n2"];
@@ -390,6 +461,17 @@
     return prec.length ? !!prec[0].clos : false;
   };
 
+  /** Contrôle des dépenses de l'exercice (à pointer avec le relevé de dépenses) : charges courantes, travaux clôturés (dépensé sur l'exercice
+      et cumul), travaux en cours ; total à pointer = charges courantes + travaux clôturés de l'exercice ; cohérence avec le total général de l'extraction. */
+  M.controleDepenses = (courantes, travaux, totalGeneral) => {
+    const r2 = (x) => U.arrondi(x, 2), clos = travaux.filter((x) => x.cloture), enCours = travaux.filter((x) => !x.cloture);
+    const somme = (l, k) => r2(l.reduce((t, x) => t + (Number(x[k]) || 0), 0));
+    const c = r2(Number(courantes) || 0), closEx = somme(clos, "charges"), tousTravaux = somme(travaux, "charges");
+    return { courantes: c, travaux_clos: closEx, travaux_clos_cumul: somme(clos, "depense"), travaux_en_cours: somme(enCours, "charges"), nb_clos: clos.length, nb_en_cours: enCours.length,
+      a_pointer: r2(c + closEx), total_general: totalGeneral === null || totalGeneral === undefined ? null : r2(totalGeneral),
+      coherent: totalGeneral === null || totalGeneral === undefined ? null : Math.abs(c + tousTravaux - totalGeneral) < 0.01,
+      clos: clos.map((x) => ({ operation: x.operation, charges: x.charges, depense: x.depense })) };
+  };
   /** Tableaux CH N / CH N-1 (charges courantes : les travaux votés en AG sont traités à part). */
   M.chargerBudget = (numero, exercice) => {
     const f = M.reperageTravaux(S.db.budgets[`${numero}|${exercice}`]);

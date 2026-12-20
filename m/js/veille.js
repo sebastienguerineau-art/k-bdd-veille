@@ -69,6 +69,8 @@
       motif: /\bplui?\b|permis de construire|artificialisation|\bzan\b|declaration prealable de travaux|ravalement/,
       requetes: ["PLUi Rennes Métropole"] },
   ];
+  // articles qui citent une copropriété gérée (recherche par adresse, V.sourcesCopros) : jamais reconnus par un motif
+  V.THEMES.push({ id: "mes_copros", libelle: "Mes copropriétés dans la presse", prioritaire: true, domaine: "syndic", motif: null, requetes: [] });
   V.THEME = Object.fromEntries(V.THEMES.map((t) => [t.id, t]));
 
   /** Mots-clés ajoutés par le cabinet (page Veille) : [{libelle, mots: "a, b"}] -> thèmes supplémentaires. */
@@ -125,6 +127,45 @@
     { id: "sp-particuliers", nom: "Service-Public.fr (actualités)", url: "https://www.service-public.fr/abonnements/rss/actu-actualites-particuliers.rss", filtrer: true },
     { id: "sp-pro", nom: "Service-Public.fr (professionnels)", url: "https://www.service-public.fr/abonnements/rss/actu-actu-pro.rss", filtrer: true },
   ];
+
+  // ------------------------------------------------------------------ presse : mes copropriétés (recherche par adresse)
+  const VOIES = { r: "rue", av: "avenue", bd: "boulevard", all: "allée", pl: "place", sq: "square", qu: "quai", imp: "impasse", ch: "chemin",
+    rte: "route", crs: "cours", pas: "passage", res: "résidence", sen: "sentier", prom: "promenade", rpt: "rond-point", mail: "mail", cite: "cité", vla: "villa" };
+  /** Voie d'une adresse du registre, sans numéro, abréviation développée : « 22B r de la liberation » -> « rue de la liberation ». */
+  V.voieRegistre = (adresse) => {
+    const m = String(adresse || "").trim().replace(/,/g, " ").replace(/\s+/g, " ").match(/^(\d+[a-z]?(?:\s+(?:bis|ter)\b)?\s+)?(.*)$/i);
+    const mots = (m ? m[2] : "").split(" ").filter(Boolean);
+    if (!mots.length) return "";
+    const t = mots[0].toLowerCase().replace(/\.$/, "");
+    if (VOIES[t]) mots[0] = VOIES[t];
+    return mots.join(" ").toLowerCase();
+  };
+  /** Nom d'usage du registre sans le n° de copro du cabinet : « 9134 - IRIS » -> « IRIS » (vide si trop court). */
+  V.nomRegistre = (nom) => { const n = String(nom || "").replace(/^\s*\d{3,5}\s*[-–]\s*/, "").replace(/^(SDC|S\.D\.C\.?|SYNDICAT DES COPROPRIETAIRES( DE)?|COPROPRIETE)\s+/i, "").trim(); return n.length >= 4 ? n : ""; };
+  /** Recherche Google Actualités d'une copro du registre : « voie » « commune », sur 30 jours. null sans voie ni commune. */
+  V.requeteCopro = (c) => {
+    const voie = V.voieRegistre(c.numero_voie_adresse), commune = String(c.commune_adresse || "").trim(), nom = V.nomRegistre(c.nom_usage_copropriete);
+    if (!voie || !commune) return null;
+    // le nom de la résidence seul ramène trop d'articles sans rapport (« Automne », « Envy »…) : la rue, entre guillemets, avec la commune
+    return `"${voie}" "${commune}"`;
+  };
+  /** Une source de recherche par copro gérée (extrait public du registre : copros de l'établissement suivi). */
+  V.sourcesCopros = (copros) => (copros || []).filter((c) => c && c.numero_immatriculation).map((c) => {
+    const q = V.requeteCopro(c);
+    return q && { id: `cp-${c.numero_immatriculation}`, nom: `Presse : ${V.nomRegistre(c.nom_usage_copropriete) || c.numero_immatriculation}`, url: gnews(q), portee: "local",
+      copro: { immat: c.numero_immatriculation, nom: c.nom_usage_copropriete || "", adresse: `${c.numero_voie_adresse || ""}, ${c.code_postal_adresse || ""} ${c.commune_adresse || ""}`.trim(),
+        commune: c.commune_adresse || "", voie: V.voieRegistre(c.numero_voie_adresse), nom_court: V.nomRegistre(c.nom_usage_copropriete) } };
+  }).filter(Boolean);
+  // Google cherche l'adresse dans tout l'article ; on ne garde que ceux qui parlent d'un immeuble ou d'un logement (titre ou résumé)
+  const BATI = /immeuble|copropri|residence|logement|locataire|proprietaire|syndic|batiment|appartement|incendie|infiltration|degat des eaux|fissure|effondrement|ascenseur|squat|expulsion|cambriolage|insalubr|amiante|evacu/;
+  /** Articles d'une recherche par adresse -> articles « Mes copropriétés », rattachés à la copro (champ copros). */
+  V.preparerCopro = (articles, source, aujourdhui) => articles.map((a) => {
+    const texte = norm(`${a.titre} ${a.resume || ""}`), cp = source.copro;
+    if (!BATI.test(texte)) return null;
+    const c = V.classer({ ...a, portee_source: "local" });
+    return { ...a, id: V.id(a.titre), ...c, domaine: c.domaine || "syndic", themes: [...new Set([...c.themes, "mes_copros"])], prioritaire: true,
+      copros: [{ immat: cp.immat, nom: cp.nom, adresse: cp.adresse }], via: [source.id], trouve_le: aujourdhui };
+  }).filter((a) => a && (!a.date || !aujourdhui || (a.date <= aujourdhui && a.date >= recent(aujourdhui))) && !V.sourceExclue(a));
 
   // ------------------------------------------------------------------ lecture RSS / Atom (sans dépendance, Node et navigateur)
   const ENTITES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", laquo: "«", raquo: "»", rsquo: "’", lsquo: "‘", eacute: "é", egrave: "è", agrave: "à", ccedil: "ç", ecirc: "ê", ocirc: "ô", hellip: "…", ndash: "–", mdash: "—" };
@@ -205,6 +246,7 @@
   /** Conseil grand public sans enjeu pour un syndic (guides pratiques pour particuliers, taxe foncière du propriétaire…). */
   V.grandPublic = (a) => {
     const texte = norm(`${a.titre} ${a.resume || ""}`);
+    if ((a.copros || []).length) return false; // article qui cite une copro gérée : toujours visible
     if (MOTIFS.syndic.test(texte)) return false; // tout ce qui touche la copropriété reste visible
     if (GRAND_PUBLIC.test(norm(a.titre))) return true;
     const th = a.themes || [];
@@ -254,6 +296,7 @@
     if (REFERENCES.test(src) || (a.via || []).some((v) => /^org-|^sp-|^presse-irc/.test(v))) n += 3;
     if (/\bunis\b|unis-immo|fnaim/.test(src) || (a.via || []).some((v) => v === "org-unis" || v === "org-fnaim")) n += 3; // syndicats professionnels : en tête
     if (a.manuel) n += 10;
+    if ((a.copros || []).length) return n + 20; // cite une copro gérée : toujours retenu, même fait divers
     if (!officiel && FAITS_DIVERS.test(titre) && !PAS_FAIT_DIVERS.test(titre)) n -= 7;
     if (!officiel && MARCHE.test(titre)) n -= 3;
     if (ENTREPRISES.test(titre)) n -= 3;
@@ -308,6 +351,11 @@
       if (n.source && a.source !== n.source && !(a.autres_sources || []).includes(n.source)) a.autres_sources = [...(a.autres_sources || []), n.source].slice(0, 8);
       a.via = [...new Set([...(a.via || []), ...(n.via || [])])];
       if (!a.resume && n.resume) a.resume = n.resume;
+      if (n.copros && n.copros.length) {
+        const vus = new Set((a.copros || []).map((x) => x.immat));
+        a.copros = [...(a.copros || []), ...n.copros.filter((x) => !vus.has(x.immat))];
+        a.themes = [...new Set([...(a.themes || []), ...(n.themes || [])])]; a.prioritaire = a.prioritaire || n.prioritaire;
+      }
       if (!a.date && n.date) a.date = n.date;
     }
     const limite = aujourdhui ? new Date(Date.parse(aujourdhui) - conservationJours * 86400000).toISOString().slice(0, 10) : "";

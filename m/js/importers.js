@@ -40,10 +40,26 @@
     });
     return { entete, lignes: I.blocsTravaux(res) };
   };
-  /** Un bloc « * * … * * » n'est une opération de travaux que s'il contient au moins un compte 67 : sinon ses lignes restent des charges courantes. */
+  /** Repérage des travaux :
+      - un bloc « * * … * * » n'est une opération de travaux que s'il contient au moins un compte 67 : sinon ses lignes restent des charges courantes ;
+      - toute clé de code 7100 ou plus est une clé de travaux : toutes ses lignes en sont (honoraires sur travaux compris), rattachées à l'opération
+        du bloc « * * » si la clé en a un seul, sinon à une opération au nom de la clé ;
+      - extraction ancienne sans code de clé : une clé sans bloc qui contient un compte de travaux 671 à 673 est une opération à elle seule.
+      Les clés de code inférieur à 7100 restent des charges courantes (hors blocs « * * »). */
+  I.CLE_TRAVAUX_MIN = "7100";
+  I.COMPTE_TRAVAUX = /^67[123]/;
   I.blocsTravaux = (lignes) => {
     const avec67 = new Set(lignes.filter((l) => l.travaux && /^67/.test(l.compte || "")).map((l) => `${l.cle}|${l.travaux}`));
     for (const l of lignes) if (l.travaux && !avec67.has(`${l.cle}|${l.travaux}`)) delete l.travaux;
+    const parCle = new Map();
+    for (const l of lignes) if (l.compte && l.cle) { if (!parCle.has(l.cle)) parCle.set(l.cle, []); parCle.get(l.cle).push(l); }
+    for (const [cle, ls] of parCle) {
+      const code = (ls.find((l) => l.cle_code) || {}).cle_code, blocs = [...new Set(ls.filter((l) => l.travaux && l.travaux !== cle).map((l) => l.travaux))];
+      const travaux = code ? code >= I.CLE_TRAVAUX_MIN : !blocs.length && ls.some((l) => I.COMPTE_TRAVAUX.test(l.compte));
+      if (!travaux) continue;
+      const op = blocs.length === 1 ? blocs[0] : cle;
+      for (const l of ls) if (!l.travaux || (l.travaux === cle && op !== cle)) l.travaux = op;
+    }
     return lignes;
   };
 
@@ -96,7 +112,7 @@
 
   I.nouvelleCopro = (numero, champs = {}) => Object.assign({
     numero, type: "", nom: "", nom_ics: "", comptable: "", gestionnaire: "", assistante: "", adresse: "", code_postal: "", ville: "",
-    lots_surface: "", quantite: null, decret_tertiaire: false, exercice: "", honos_ttc: null, compte_bancaire: "", compte_fonds_travaux: "", bic: "",
+    lots_surface: "", quantite: null, pj: "", decret_tertiaire: false, exercice: "", honos_ttc: null, compte_bancaire: "", compte_fonds_travaux: "", iban_fonds_travaux: "", bic: "",
     lien_compta: "", actif: true, a_verifier: false, origine: "", notes: "", modifie_le: U.horodatage(),
   }, champs);
 

@@ -58,6 +58,11 @@
       operat: {},
       relances: { campagnes: {}, suivi: {} }, // campagnes de relance (exports GLOBAL / RAR / RS par date) et notes par copropriétaire             // copro -> { annee_reference, conso_reference, declarations: {annee: {...}}, energies: [...], tantiemes: {n° compte: nb}, tantiemes_total }   // numéro chronologique de la prochaine facture (4 derniers chiffres)
       impayes: [],
+      extraits_soldes: {},     // solde de fin lu dans les extraits PDF du CIC : « 9234 » | « 9234 FT » -> « 2026-10 » -> {solde, date, compte, coherent, lu_le}
+      avis_virement: [],
+      chauffage: {},           // process chauffage / ECS / eau froide (js/chauffage.js) : 'copro|exercice' -> {factures, m3_ecs, m3_ef}
+      etats_dates: [],         // états datés demandés par les notaires (js/etats-dates.js) : [{id, copro, lots, vendeur, notaire, notaire_mail, date_signature, recu_le, envoye_le, mail}]
+      protocoles: [],          // protocoles d'accord d'échéancier (js/protocole.js) : [{id, cle, copro, cree_le, total, donnees, echeances: [{numero, date, montant, statut, le}], statut, defaut_le, fin_le}]       // avis de virement en PDF validés ou écartés (js/avis-virement.js) : [{pdf, lien, recu, expediteur, date, lignes: [{ref, copro, compte, nom, libelle, montant}], total, statut, traite_le}]
       incidents_bq: [],       // incidents sur les comptes des copros (export CIC « Vos incidents de paiement ») : {date, copro, type, contrepartie, montant, code_motif, motif, statut, note}
       veille: { suivi: {}, manuels: [], mots_cles: "" }, // veille juridique : suivi par article {statut, note}, infos saisies, mots-clés du cabinet
       journal: [],
@@ -267,12 +272,31 @@
     if (!demander) return null;
     try { return (await h.requestPermission({ mode: "readwrite" })) === "granted" ? h : null; } catch (e) { return null; }
   };
-  /** Après l'autorisation de BASE DE DONNÉES (même clic) : dossiers des virements et des factures manuelles autorisés aussi
-      (hérités de la base s'ils y sont, sinon demandés à la suite). */
+  /** Dossiers reliés en plus de BASE DE DONNÉES : virements CIC, factures manuelles, dossier racine des dossiers compta, dossier d'import du
+      logiciel de comptabilité. Ceux situés dans BASE DE DONNÉES en héritent l'accès ; les autres demandent le leur. */
+  const ANNEXES = [["dossierVirements", "Virements CIC"], ["dossierFactures", "Factures manuelles"], ["racineCompta", "Dossiers compta des copros"], ["dossierCompta", "Import du logiciel de comptabilité"]];
+  /** Dossiers annexes dont l'accès reste à confirmer : [{cle, libelle, nom}] (mis à jour par S.majAnnexes, affiché dans le bandeau). */
+  S.annexesManquantes = [];
+  // un dossier réseau injoignable (lecteur U:\ déconnecté…) ne doit pas bloquer : réponse attendue 4 s au plus
+  const sous4s = (p) => Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), 4000))]);
+  S.majAnnexes = async () => {
+    const res = [];
+    for (const [k, libelle] of ANNEXES) {
+      if (!S[k]) continue;
+      const d = await sous4s(S.accesAnnexe(S[k]).catch(() => null));
+      if (d) S[k] = d; else res.push({ cle: k, libelle, nom: S[k].name });
+    }
+    S.annexesManquantes = res;
+    return res;
+  };
+  /** Après l'autorisation de BASE DE DONNÉES (même clic) ou depuis le bandeau : accès demandé pour chaque dossier annexe encore fermé.
+      Chrome n'accepte une demande que peu après un clic : celles qui n'ont pas pu s'afficher restent dans S.annexesManquantes. */
   S.autoriserAnnexes = async () => {
-    const v = await S.accesAnnexe(S.dossierVirements, true); if (v) S.dossierVirements = v;
-    const f = await S.accesAnnexe(S.dossierFactures, true); if (f) S.dossierFactures = f;
-    const rc = await S.accesAnnexe(S.racineCompta, true); if (rc) S.racineCompta = rc;
+    // la demande part immédiatement, sans vérification préalable : Chrome refuse en silence une demande qui n'arrive pas
+    // tout de suite après le clic (vérifier d'abord un dossier réseau lent suffisait à la perdre, rien ne s'affichait)
+    const cible = S.annexesManquantes.map((x) => x.cle).find((k) => S[k]);
+    if (cible) { try { await S[cible].requestPermission({ mode: "readwrite" }); } catch (e) { /* demande refusée ou impossible */ } }
+    return S.majAnnexes();
   };
 
   /** Dossier des factures manuelles (facultatif, ex. X:\...\FACTURES MANUELLES). */
