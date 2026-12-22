@@ -1,6 +1,7 @@
 /* K-BDD mobile : consultation en lecture seule sur téléphone.
    La base est chargée depuis la sauvegarde OneDrive (« K-BDD - sauvegarde.json », choisie dans les fichiers du téléphone)
-   et gardée dans ce navigateur ; rien n'est modifié ni renvoyé. Les calculs sont ceux de l'application (metier, registre…). */
+   et gardée dans ce navigateur ; rien n'est modifié ni renvoyé. Les calculs sont ceux de l'application (metier, registre…).
+   Deux espaces, comme sur le PC : Syndic (ce fichier) et Gérance (js/mobile-gerance.js), l'appui sur le logo de l'en-tête passe de l'un à l'autre. */
 (function (K) {
   "use strict";
   const U = K.U, S = K.S, M = K.M;
@@ -66,6 +67,14 @@
   const ICONE_NIVEAU = { alerte: "!", attention: "!", info: "i" };
   const prioHtml = (x) => { const t = x.lien ? "a" : "div"; return `<li><${t} class="m-prio ${x.niveau}"${x.lien ? ` href="${x.lien}"` : ""}><i aria-hidden="true">${ICONE_NIVEAU[x.niveau]}</i>
       <span class="m-txt"><b>${h(x.titre)}</b>${x.detail ? `<small>${h(x.detail)}</small>` : ""}</span>${x.pc ? pastille("neutre", "sur le PC") : ""}</${t}></li>`; };
+  /** Bandeau « base ancienne » en haut des deux accueils. */
+  const bandeauBase = () => {
+    const age = ageBase();
+    return age !== null && age > JOURS_BASE_ANCIENNE ? `<div class="m-base-ancienne"><div><b>Base du ${h(new Date(base().base_du).toLocaleDateString("fr-FR"))}</b>
+        <span>il y a ${age} jours : rechargez la dernière sauvegarde OneDrive</span></div>
+        <label class="m-bouton primaire">Recharger<input type="file" data-charger-base hidden></label></div>` : "";
+  };
+  const lienBase = () => `<a class="m-lien-carte m-lien-base" href="#/base"><span class="m-txt"><b>Base sur ce téléphone</b><small>${base() && base().charge_le ? `chargée le ${h(String(base().charge_le).slice(0, 16))} · ` : ""}détails, effacement</small></span><span aria-hidden="true">→</span></a>`;
   const vueAccueil = () => {
     const pf = portefeuille(), actives = coprosPf();
     const suivi = M.suiviSyntheses(pf), aFaire = suivi.filter((l) => l.statut !== "envoyee");
@@ -80,10 +89,7 @@
     const tuile = (n, l, lien, cls = "") => `<a class="m-tuile ${n ? cls : "ok"}" href="${lien}"><b>${n}</b><span>${l}</span></a>`;
     const auj = U.aujourdhui(), fin = U.decalerJours(auj, 30), proche = U.decalerJours(auj, 3);
     const ev = M.calendrier(auj.slice(0, 7), 2, pf).filter((e) => e.date >= auj && e.date <= fin && e.statut !== "faite").sort((a, b) => a.date.localeCompare(b.date));
-    const age = ageBase();
-    return `${age !== null && age > JOURS_BASE_ANCIENNE ? `<div class="m-base-ancienne"><div><b>Base du ${h(new Date(base().base_du).toLocaleDateString("fr-FR"))}</b>
-        <span>il y a ${age} jours : rechargez la dernière sauvegarde OneDrive</span></div>
-        <label class="m-bouton primaire">Recharger<input type="file" data-charger-base hidden></label></div>` : ""}
+    return `${bandeauBase()}
       <p class="m-jour">${h(jourLong())}</p>
       <h1 class="m-h1">Ma journée</h1>
       <label class="m-pf"><span>Portefeuille</span><select id="m-pf">${optionsPortefeuille()}</select></label>
@@ -100,7 +106,7 @@
       <h2 class="m-h2">Prochaines échéances <a class="m-h2-lien" href="#/agenda">Agenda →</a></h2>
       ${ev.length ? `<ul class="m-liste">${ev.slice(0, 8).map((e) => evenement(e, auj, proche)).join("")}</ul>` : '<p class="m-muted">Aucune échéance dans les 30 prochains jours.</p>'}
       <a class="m-lien-carte" href="#/veille"><span class="m-txt"><b>Veille juridique</b><small>collecte du jour et presse sur vos copros</small></span><span aria-hidden="true">→</span></a>
-      <a class="m-lien-carte m-lien-base" href="#/base"><span class="m-txt"><b>Base sur ce téléphone</b><small>${base() && base().charge_le ? `chargée le ${h(String(base().charge_le).slice(0, 16))} · ` : ""}détails, effacement</small></span><span aria-hidden="true">→</span></a>`;
+      ${lienBase()}`;
   };
   const evenement = (e, auj = U.aujourdhui(), proche = U.decalerJours(auj, 3)) => `<li><a href="${e.copro ? `#/copro/${encodeURIComponent(e.copro)}` : "#/agenda"}"><span class="m-date ${e.date <= auj ? "urgent" : e.date <= proche ? "proche" : ""}">${U.jjmmaaaa(e.date).slice(0, 5)}</span>
       <span class="m-txt"><b>${e.copro ? `${h(e.copro)} ` : ""}${h(e.titre)}</b>${e.nom ? `<small>${h(e.nom)}</small>` : e.detail ? `<small>${h(e.detail)}</small>` : ""}</span>
@@ -327,9 +333,9 @@
 
   // ------------------------------------------------------------------ base : chargement depuis OneDrive, effacement
   const vueBase = () => {
-    const b = base();
+    const b = base(), g = (S.db.gerance || {}).mobile;
     return `<h1 class="m-h1">Base</h1>
-      ${b ? `<div class="m-carte">${ligne("Fichier", h(b.fichier))}${ligne("Sauvegarde du", h(b.fichier_du))}${ligne("Chargée le", h(b.charge_le))}${ligne("Copros", Object.keys(S.db.copros).length)}</div>` : ""}
+      ${b ? `<div class="m-carte">${ligne("Fichier", h(b.fichier))}${ligne("Sauvegarde du", h(b.fichier_du))}${ligne("Chargée le", h(b.charge_le))}${ligne("Copros", Object.keys(S.db.copros).length)}${ligne("Gérance", g ? `extraction du ${U.jjmmaaaa(g.reference)}` : "absente de cette sauvegarde")}</div>` : ""}
       <label class="m-bouton primaire">${b ? "Recharger depuis OneDrive" : "Charger la base depuis OneDrive"}<input type="file" id="m-fichier" data-charger-base hidden></label>
       <p class="m-aide">Dans la fenêtre qui s'ouvre, choisissez <b>OneDrive</b> puis <b>BASE DE DONNÉES › K-BDD - sauvegarde.json</b>.
         Sur iPhone : « Parcourir » › OneDrive. Sur Android : menu ☰ › OneDrive.</p>
@@ -346,8 +352,10 @@
       const texte = await f.text(), d = JSON.parse(texte);
       S.restaurer(texte);
       memo.set("base", { fichier: f.name, fichier_du: new Date(f.lastModified).toLocaleString("fr-FR"), base_du: d.modifie_le || "", charge_le: new Date().toLocaleString("fr-FR") });
-      message(`Base chargée : ${Object.keys(S.db.copros).length} copros.`);
-      if (surPlace || (location.hash || "#/") === "#/") afficher(); else location.hash = "#/";
+      const g = ((S.db.gerance || {}).mobile || {}).reference;
+      message(`Base chargée : ${Object.keys(S.db.copros).length} copros${g ? `, gérance au ${U.jjmmaaaa(g)}` : ""}.`);
+      const accueil = ACCUEIL_ESPACE[route().espace];
+      if (surPlace || (location.hash || "#/") === accueil) afficher(); else location.hash = accueil;
     } catch (err) { message(`Fichier illisible : ${err.message}`, true); }
   };
   /** Choix du fichier de sauvegarde dans la page (page Base, bandeau « base ancienne », accueil sans base). */
@@ -355,6 +363,7 @@
   /** Pastille de l'en-tête : branchée une seule fois (l'en-tête n'est jamais redessiné). */
   const brancherTete = () => {
     const chip = $("#m-base"), fichier = $("#m-base-fichier");
+    $("#m-espace").addEventListener("click", basculerEspace);
     fichier.addEventListener("change", (e) => chargerFichier(e, { surPlace: true }));
     chip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fichier.click(); } });
   };
@@ -551,10 +560,27 @@
   };
   const ONGLETS = [["", "Accueil", ICONES.accueil], ["copros", "Copros", ICONES.copros], ["relances", "Relances", ICONES.relances], ["agenda", "Agenda", ICONES.agenda], ["releves", "Relevés", ICONES.releves]];
   const ACTIF = { copro: "copros", taches: "", veille: "" }; // page affichée -> onglet mis en valeur (la base s'ouvre depuis l'en-tête)
+  /** Adresse : #/<page>/<arg>?… côté syndic, #/g/<page>/<arg>?… côté gérance (la page Base, commune, garde l'espace affiché). */
   const route = () => {
-    const [chemin, q] = (location.hash.slice(2) || "").split("?");
-    const [page, arg] = chemin.split("/");
-    return { page: page || "", arg: decodeURIComponent(arg || ""), params: Object.fromEntries(new URLSearchParams(q || "")) };
+    const [chemin, q] = (location.hash.slice(2) || "").split("?"), parts = chemin.split("/"), gerance = parts[0] === "g";
+    const [page, arg] = gerance ? parts.slice(1) : parts;
+    return { espace: gerance || (page === "base" && memo.get("espace") === "gerance") ? "gerance" : "syndic", gerance, page: page || "", arg: decodeURIComponent(arg || ""), params: Object.fromEntries(new URLSearchParams(q || "")) };
+  };
+  // ------------------------------------------------------------------ espaces Syndic et Gérance : bascule par le logo de l'en-tête, comme sur le PC
+  const NOMS_ESPACE = { syndic: "Syndic", gerance: "Gérance" }, ACCUEIL_ESPACE = { syndic: "#/", gerance: "#/g" };
+  /** Passe à l'autre espace, sur la dernière page qui y a été vue. */
+  const basculerEspace = () => {
+    const vers = route().espace === "gerance" ? "syndic" : "gerance";
+    memo.set("espace", vers); location.hash = memo.get(`espace.page.${vers}`) || ACCUEIL_ESPACE[vers];
+  };
+  /** Couleurs, nom et onglets de l'espace affiché ; l'espace et sa dernière page sont retenus sur ce téléphone. */
+  const majEspace = (r) => {
+    const autre = NOMS_ESPACE[r.espace === "gerance" ? "syndic" : "gerance"], bouton = $("#m-espace"), theme = $('meta[name="theme-color"]');
+    document.documentElement.dataset.espace = r.espace;
+    if (theme) theme.setAttribute("content", r.espace === "gerance" ? "#0e1e5e" : "#292d77");
+    $("#m-espace-nom").textContent = NOMS_ESPACE[r.espace];
+    bouton.title = `Espace ${NOMS_ESPACE[r.espace]} : passer à l'espace ${autre}`; bouton.setAttribute("aria-label", bouton.title);
+    memo.set("espace", r.espace); if (r.page !== "base") memo.set(`espace.page.${r.espace}`, location.hash || ACCUEIL_ESPACE[r.espace]);
   };
   const message = (t, erreur) => {
     const m = document.createElement("div"); m.className = `m-toast ${erreur ? "erreur" : ""}`; m.textContent = t;
@@ -562,16 +588,23 @@
   };
   const afficher = () => {
     const r = route(), page = $("#m-page"), b = base();
+    majEspace(r);
     const chip = $("#m-base"), date = b && !vide() ? (b.base_du ? new Date(b.base_du).toLocaleString("fr-FR") : b.fichier_du).slice(0, 16) : "";
-    $("#m-base-txt").textContent = date ? `base du ${date}` : "charger la base";
+    $("#m-base-txt").innerHTML = date ? `<span class="m-large">base du </span>${h(date)}` : "charger la base";
     chip.setAttribute("aria-label", date ? `Base du ${date} : recharger depuis OneDrive` : "Charger la base depuis OneDrive");
     chip.classList.toggle("actif", r.page === "base");
-    $("#m-onglets").innerHTML = ONGLETS.map(([k, l, i]) => `<a href="#/${k}" class="${(r.page in ACTIF ? ACTIF[r.page] : r.page) === k ? "actif" : ""}"${(r.page in ACTIF ? ACTIF[r.page] : r.page) === k ? ' aria-current="page"' : ""}><span>${i}</span>${l}</a>`).join("");
+    const O = r.espace === "gerance" && GER ? { onglets: GER.onglets, actif: GER.actif, racine: "#/g" } : { onglets: ONGLETS, actif: ACTIF, racine: "#" };
+    const ouvert = r.page in O.actif ? O.actif[r.page] : r.page;
+    $("#m-onglets").innerHTML = O.onglets.map(([k, l, i]) => `<a href="${k || r.espace !== "gerance" ? `${O.racine}/${k}` : O.racine}" class="${ouvert === k ? "actif" : ""}"${ouvert === k ? ' aria-current="page"' : ""}><span>${i}</span>${l}</a>`).join("");
     if (vide() && !["base", "veille"].includes(r.page)) {
       page.innerHTML = `<div class="m-accueil-vide"><h1 class="m-h1">Bienvenue</h1><p>Chargez la sauvegarde OneDrive de K-BDD pour consulter vos copros sur ce téléphone.</p>
         <label class="m-bouton primaire">Charger la base depuis OneDrive<input type="file" data-charger-base hidden></label>
         <p class="m-aide">Dans la fenêtre qui s'ouvre : <b>OneDrive › BASE DE DONNÉES › K-BDD - sauvegarde.json</b>. Ensuite, la pastille en haut à droite recharge la base en un toucher.</p></div>`;
       brancherChargement();
+      return;
+    }
+    if (r.gerance && GER) {
+      page.innerHTML = GER.afficher(r); window.scrollTo(0, 0); GER.brancher(r); brancherChargement();
       return;
     }
     const vues = { "": vueAccueil, copros: () => vueCopros(r.params), copro: () => vueCopro(r.arg), relances: () => vueRelances(r.params), taches: vueTaches, agenda: vueAgenda, releves: vueReleves, veille: vueVeille, base: vueBase };
@@ -588,11 +621,16 @@
     $$("[data-veille]").forEach((a) => a.addEventListener("click", () => { const lu = memo.get("veille.lu") || {}; lu[a.dataset.veille] = 1; memo.set("veille.lu", lu); a.closest("li").classList.add("lu"); }));
   };
 
+  // espace Gérance (js/mobile-gerance.js) : ses pages, ses onglets
+  const GER = K.mobileGerance ? K.mobileGerance({ h, $, $$, memo, pastille, ligne, section, svg, afficher: () => afficher(), bandeauBase, jourLong, prioHtml, lienBase }) : null;
+
   (async () => {
     await S.charger();
     try { brouillons = await lireBrouillons(); } catch (e) { brouillons = {}; }
     S.dossier = null; // jamais d'écriture dans un dossier depuis le téléphone
     brancherTete();
+    // sans adresse (appli relancée) : accueil de l'espace ouvert en dernier
+    if (!location.hash.replace(/^#\/?$/, "") && memo.get("espace") === "gerance") history.replaceState(null, "", ACCUEIL_ESPACE.gerance);
     window.addEventListener("hashchange", afficher);
     afficher();
     if ("serviceWorker" in navigator && location.protocol === "https:") {

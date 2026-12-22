@@ -65,6 +65,8 @@
       protocoles: [],          // protocoles d'accord d'échéancier (js/protocole.js) : [{id, cle, copro, cree_le, total, donnees, echeances: [{numero, date, montant, statut, le}], statut, defaut_le, fin_le}]       // avis de virement en PDF validés ou écartés (js/avis-virement.js) : [{pdf, lien, recu, expediteur, date, lignes: [{ref, copro, compte, nom, libelle, montant}], total, statut, traite_le}]
       incidents_bq: [],       // incidents sur les comptes des copros (export CIC « Vos incidents de paiement ») : {date, copro, type, contrepartie, montant, code_motif, motif, statut, note}
       veille: { suivi: {}, manuels: [], mots_cles: "" }, // veille juridique : suivi par article {statut, note}, infos saisies, mots-clés du cabinet
+      // espace Gérance (js/gerance.js) : saisies seulement ; les extractions cm-*.js restent dans RESSOURCES\GERANCE (cache du navigateur)
+      gerance: { params: {}, notes_attente: {}, notes_honoraires: {}, releves: {}, histo_attente: { v: 1, lib: {}, snaps: [] }, histo_portefeuille: { v: 1, snaps: [] } },
       journal: [],
       compteur: 1,
       modifie_le: "",
@@ -108,6 +110,10 @@
     const d = await idb();
     return new Promise((ok, ko) => { const t = d.transaction("etat", "readwrite"); t.objectStore("etat").put(valeur, cle); t.oncomplete = ok; t.onerror = () => ko(t.error); });
   }
+
+  /** Cache du navigateur (hors base et hors sauvegarde) : extractions relues dans un dossier, par exemple celles de la gérance. */
+  S.lireCache = async (cle) => { try { return (await idbGet(`cache:${cle}`)) || null; } catch (e) { return null; } };
+  S.ecrireCache = async (cle, valeur) => { try { await idbSet(`cache:${cle}`, valeur); return true; } catch (e) { return false; } };
 
   /** Le navigateur a perdu des enregistrements : la base relue est plus ancienne que le dernier enregistrement réussi noté sur ce PC. */
   S.basePerdue = () => { try { const t = localStorage.getItem("kbdd.ecrit"); return t && (S.db.modifie_le || "") < t ? t : ""; } catch (e) { return ""; } };
@@ -179,6 +185,7 @@
 
   /** Mise à niveau des anciennes bases : le mail des synthèses n'a plus qu'un seul champ {commentaires}. */
   S.normaliser = () => {
+    if (K.G && K.G.normaliser) K.G.normaliser(S.db);
     const p = S.db.parametres;
     if (p && typeof p.mail_corps === "string" && /\{commentaire[12]\}/.test(p.mail_corps)) {
       p.mail_corps = p.mail_corps.replace(/\{commentaire1\}[ \t]*\r?\n?[ \t]*\{commentaire2\}/, "{commentaires}")

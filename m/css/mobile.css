@@ -154,8 +154,13 @@ body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", R
 /* en-tête : marine, coins bas arrondis ; base chargée en pastille (ouvre la page Base) */
 .m-tete { background: linear-gradient(160deg, #232766, #292d77 55%, #2f3a8f); border-radius: 0 0 21px 21px; box-shadow: 0 8px 21px -13px rgba(27, 30, 85, .7);
   padding: calc(8px + env(safe-area-inset-top)) 13px 8px 10px; }
-.m-logo { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding-right: 8px; font-size: 17px; letter-spacing: .02em; }
-.m-logo svg { width: 30px; height: 30px; flex: none; }
+/* logo = bouton de bascule entre les espaces Syndic et Gérance, comme sur le PC */
+.m-logo { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; font-size: 17px; font-weight: 800; letter-spacing: .02em; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; transition: transform .45s var(--ressort); }
+.m-logo:active { transform: scale(.95); }
+.m-logo:focus-visible { outline: 3px solid #9dc8e7; outline-offset: 2px; border-radius: 13px; }
+.m-logo .m-k { width: 32px; height: 32px; flex: none; }
+.m-logo .m-bascule { width: 17px; height: 17px; flex: none; opacity: .85; }
 /* pastille de 34 px dessinée sur une zone tactile de 44 px */
 .m-base { position: relative; z-index: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 13px 0 11px; color: #fff; font-size: 12.5px; opacity: 1; white-space: nowrap; cursor: pointer;
   -webkit-tap-highlight-color: transparent; transition: transform .45s var(--ressort); }
@@ -221,7 +226,7 @@ main { padding: 13px 16px 21px; }
 @media (prefers-color-scheme: dark) { .m-puce { background: rgba(157, 200, 231, .1); color: var(--marine); } .m-puce.actif { background: #9dc8e7; color: #0f1130; } }
 /* sélecteur à onglets (relances, agenda) */
 .m-segment { display: flex; gap: 4px; padding: 4px; margin-bottom: 13px; border-radius: 999px; background: rgba(41, 45, 119, .07); }
-.m-segment a { flex: 1; display: grid; place-items: center; min-height: 44px; border-radius: 999px; font-size: 14px; font-weight: 700; color: var(--marine); transition: background .3s var(--doux), color .3s; }
+.m-segment a { flex: 1; display: grid; place-items: center; text-align: center; min-height: 44px; border-radius: 999px; font-size: 14px; font-weight: 700; color: var(--marine); transition: background .3s var(--doux), color .3s; }
 .m-segment a.actif { background: var(--blanc); color: var(--marine-fonce); box-shadow: 0 3px 8px -3px rgba(41, 45, 119, .45); }
 @media (prefers-color-scheme: dark) { .m-segment { background: rgba(157, 200, 231, .1); } .m-segment a.actif { background: #2a2f6b; color: #fff; } }
 .m-retour { display: inline-flex; align-items: center; min-height: 44px; padding: 0 15px 0 11px; margin-bottom: 8px; border-radius: 999px; background: var(--verre); border: 1px solid var(--verre-bord);
@@ -260,6 +265,7 @@ main { padding: 13px 16px 21px; }
 .m-onglets { background: rgba(255, 255, 255, .82); backdrop-filter: blur(21px) saturate(1.3); -webkit-backdrop-filter: blur(21px) saturate(1.3); border-top: 1px solid rgba(41, 45, 119, .08);
   box-shadow: 0 -8px 21px -13px rgba(27, 30, 85, .35); }
 .m-onglets::after { background: rgba(255, 255, 255, .82); }
+.m-onglets { grid-template-columns: repeat(5, auto); } /* largeur selon le libellé : « Portefeuille » tient sur un petit écran */
 .m-onglets a { min-height: 56px; padding: 6px 0 8px; font-size: 12.5px; font-weight: 600; }
 .m-onglets a span { width: 58px; height: 32px; transition: background .3s var(--doux), color .3s; }
 .m-onglets a.actif { color: var(--marine-fonce); }
@@ -283,3 +289,35 @@ main { padding: 13px 16px 21px; }
 .m-h1 small { font-size: 15px; font-weight: 600; letter-spacing: 0; }
 #m-page > p.m-muted { padding: 13px 16px; border-radius: 13px; background: var(--verre); border: 1px solid var(--verre-bord); box-shadow: 0 5px 13px -8px rgba(41, 45, 119, .3); }
 .mr-entete .mr-compte { flex: none; white-space: nowrap; }
+
+/* ====================================================================== espace Gérance : bleu #13287a et trait jaune #fbb900, comme sur le PC (css/maree.css) */
+:root[data-espace="gerance"] { --marine: #13287a; --marine-fonce: #0e1e5e; --marine-clair: #2f4fc0; --ciel: #a9bdf2; --onglet-actif: #13287a;
+  --degrade: linear-gradient(115deg, #13287a, #2f4fc0 45%, #6d8de6 75%, #2f4fc0); }
+:root[data-espace="gerance"] body { background: radial-gradient(70% 40% at 100% 0%, rgba(169, 189, 242, .5), transparent 70%), radial-gradient(60% 35% at 0% 100%, rgba(251, 185, 0, .1), transparent 70%), var(--fond) fixed; }
+:root[data-espace="gerance"] .m-tete { background: linear-gradient(160deg, #0e1e5e, #13287a 55%, #1d3894); box-shadow: 0 8px 21px -13px rgba(14, 30, 94, .7), inset 0 -3px 0 #fbb900; }
+:root[data-espace="gerance"] .m-onglets a.actif span { color: #fbb900; }
+@media (prefers-color-scheme: dark) {
+  :root[data-espace="gerance"] { --marine: #9db4ff; --marine-fonce: #d6e0ff; --marine-clair: #b9c9ff; --ciel: #9db4ff; --fond: #0e1226; --onglet-actif: #9db4ff; }
+  :root[data-espace="gerance"] body { background: radial-gradient(70% 40% at 100% 0%, rgba(47, 79, 192, .35), transparent 70%), radial-gradient(60% 35% at 0% 100%, rgba(251, 185, 0, .06), transparent 70%), var(--fond) fixed; }
+  :root[data-espace="gerance"] .m-tete { background: linear-gradient(160deg, #0a0f22, #121a3a); }
+  :root[data-espace="gerance"] .m-onglets, :root[data-espace="gerance"] .m-onglets::after { background: rgba(14, 18, 38, .85); }
+  :root[data-espace="gerance"] .m-onglets a.actif span { color: #0f1730; }
+}
+/* pages de la gérance (js/mobile-gerance.js) */
+.m-du, .m-ligne .m-du { color: var(--rouge); }
+.m-tuile b.long { font-size: 21px; line-height: 1.45; }
+button.m-puce { font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.m-liste li.mg-ecr { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 13px; }
+.m-montant small { color: var(--gris); font-size: 13px; }
+.mg-note { font-style: italic; }
+.mg-compte { display: flex; flex-direction: column; min-width: 0; } .mg-compte small { font-size: 13px; font-weight: 500; color: var(--gris); overflow-wrap: anywhere; }
+.m-section > summary .m-n { flex: none; }
+.mg-controles { display: grid; gap: 13px; margin-bottom: 13px; }
+.m-lien-carte .m-txt small { font-weight: 500; }
+.mg-controle { margin-top: 0; } .mg-controle .m-pastille { flex: none; margin-left: auto; }
+.mg-gest h2 { margin: 0 0 5px; font-size: 17px; color: var(--marine-fonce); }
+.mg-gest .m-ligne { align-items: baseline; } .mg-gest .m-ligne small { display: block; font-size: 13px; font-weight: 500; color: var(--gris); }
+.mg-gest.total { border-color: var(--ciel); }
+/* petits écrans (moins de 375 px) */
+@media (max-width: 374px) { .m-base .m-large { display: none; } .m-segment a { font-size: 13px; } }
+@media (max-width: 340px) { .m-onglets a { font-size: 12px; } }
