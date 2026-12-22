@@ -573,7 +573,7 @@
     const vers = route().espace === "gerance" ? "syndic" : "gerance";
     memo.set("espace", vers); location.hash = memo.get(`espace.page.${vers}`) || ACCUEIL_ESPACE[vers];
   };
-  /** Couleurs, nom et onglets de l'espace affiché ; l'espace et sa dernière page sont retenus sur ce téléphone. */
+  /** Couleurs, logo (barre bleue ou jaune, css/mobile.css) et nom de l'espace affiché ; l'espace et sa dernière page sont retenus sur ce téléphone. */
   const majEspace = (r) => {
     const autre = NOMS_ESPACE[r.espace === "gerance" ? "syndic" : "gerance"], bouton = $("#m-espace"), theme = $('meta[name="theme-color"]');
     document.documentElement.dataset.espace = r.espace;
@@ -625,12 +625,13 @@
   const GER = K.mobileGerance ? K.mobileGerance({ h, $, $$, memo, pastille, ligne, section, svg, afficher: () => afficher(), bandeauBase, jourLong, prioHtml, lienBase }) : null;
 
   (async () => {
+    // sans adresse (appli relancée) : accueil de l'espace ouvert en dernier ; logo et couleurs de l'espace posés tout de suite, avant la lecture de la base
+    if (!location.hash.replace(/^#\/?$/, "") && memo.get("espace") === "gerance") history.replaceState(null, "", ACCUEIL_ESPACE.gerance);
+    majEspace(route());
     await S.charger();
     try { brouillons = await lireBrouillons(); } catch (e) { brouillons = {}; }
     S.dossier = null; // jamais d'écriture dans un dossier depuis le téléphone
     brancherTete();
-    // sans adresse (appli relancée) : accueil de l'espace ouvert en dernier
-    if (!location.hash.replace(/^#\/?$/, "") && memo.get("espace") === "gerance") history.replaceState(null, "", ACCUEIL_ESPACE.gerance);
     window.addEventListener("hashchange", afficher);
     afficher();
     if ("serviceWorker" in navigator && location.protocol === "https:") {
