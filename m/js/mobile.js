@@ -570,6 +570,7 @@
   const NOMS_ESPACE = { syndic: "Syndic", gerance: "Gérance" }, ACCUEIL_ESPACE = { syndic: "#/", gerance: "#/g" };
   /** Passe à l'autre espace, sur la dernière page qui y a été vue. */
   const basculerEspace = () => {
+    if (K.bascule.dejaTouche()) return;
     const vers = route().espace === "gerance" ? "syndic" : "gerance";
     memo.set("espace", vers); location.hash = memo.get(`espace.page.${vers}`) || ACCUEIL_ESPACE[vers];
   };
@@ -632,7 +633,7 @@
     try { brouillons = await lireBrouillons(); } catch (e) { brouillons = {}; }
     S.dossier = null; // jamais d'écriture dans un dossier depuis le téléphone
     brancherTete();
-    window.addEventListener("hashchange", afficher);
+    window.addEventListener("hashchange", () => (route().espace !== document.documentElement.dataset.espace ? K.bascule.passer($("#m-espace .m-k"), afficher) : afficher())); // d'un espace à l'autre : la goutte, comme sur le PC
     afficher();
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       navigator.serviceWorker.register("sw-mobile.js").then((r) => r.update()).catch(() => {});

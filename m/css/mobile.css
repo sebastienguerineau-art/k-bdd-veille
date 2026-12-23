@@ -152,14 +152,15 @@ body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", R
   background: radial-gradient(70% 40% at 100% 0%, rgba(157, 200, 231, .55), transparent 70%), radial-gradient(60% 35% at 0% 100%, rgba(81, 87, 184, .13), transparent 70%), var(--fond) fixed; }
 @media (prefers-color-scheme: dark) { body { background: radial-gradient(70% 40% at 100% 0%, rgba(81, 87, 184, .35), transparent 70%), var(--fond) fixed; } }
 /* en-tête : marine, coins bas arrondis ; base chargée en pastille (ouvre la page Base) */
-.m-tete { background: linear-gradient(160deg, #232766, #292d77 55%, #2f3a8f); border-radius: 0 0 21px 21px; box-shadow: 0 8px 21px -13px rgba(27, 30, 85, .7), inset 0 -3px 0 #9dc8e7;
+.m-tete { background: linear-gradient(160deg, #232766, #292d77 55%, #2f3a8f); border-radius: 0 0 21px 21px; box-shadow: 0 8px 21px -13px rgba(27, 30, 85, .7), inset 0 -3px 0 var(--logo-barre);
   padding: calc(8px + env(safe-area-inset-top)) 13px 8px 10px; }
 /* logo = bouton de bascule entre les espaces Syndic et Gérance, comme sur le PC */
 .m-logo { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; font-size: 17px; font-weight: 800; letter-spacing: .02em; cursor: pointer;
   -webkit-tap-highlight-color: transparent; transition: transform .45s var(--ressort); }
 .m-logo:active { transform: scale(.95); }
 .m-logo:focus-visible { outline: 3px solid #9dc8e7; outline-offset: 2px; border-radius: 13px; }
-.m-logo .m-k { width: 32px; height: 32px; flex: none; } .m-k .m-barre { transition: fill .35s var(--doux); } /* barre bleue côté Syndic, jaune côté Gérance */
+:root { --logo-barre: #9dc8e7; } :root[data-espace="gerance"] { --logo-barre: #fbb900; } /* barre du K, trait de l'en-tête et liseré de la goutte (js/bascule-espace.js) */
+.m-logo .m-k { width: 32px; height: 32px; flex: none; } .m-k .m-barre { fill: var(--logo-barre); } /* barre bleue côté Syndic, jaune côté Gérance */
 .m-logo .m-bascule { width: 17px; height: 17px; flex: none; opacity: .85; }
 #m-espace-nom { display: inline-grid; flex: none; text-align: left; } #m-espace-nom::after { content: "Gérance"; height: 0; visibility: hidden; } /* toujours la largeur de « Gérance » : rien ne se décale d'un espace à l'autre */
 /* pastille de 34 px dessinée sur une zone tactile de 44 px */
@@ -295,8 +296,8 @@ main { padding: 13px 16px 21px; }
 :root[data-espace="gerance"] { --marine: #13287a; --marine-fonce: #0e1e5e; --marine-clair: #2f4fc0; --ciel: #a9bdf2; --onglet-actif: #13287a;
   --degrade: linear-gradient(115deg, #13287a, #2f4fc0 45%, #6d8de6 75%, #2f4fc0); }
 :root[data-espace="gerance"] body { background: radial-gradient(70% 40% at 100% 0%, rgba(169, 189, 242, .5), transparent 70%), radial-gradient(60% 35% at 0% 100%, rgba(251, 185, 0, .1), transparent 70%), var(--fond) fixed; }
-:root[data-espace="gerance"] .m-tete { background: linear-gradient(160deg, #0e1e5e, #13287a 55%, #1d3894); box-shadow: 0 8px 21px -13px rgba(14, 30, 94, .7), inset 0 -3px 0 #fbb900; }
-:root[data-espace="gerance"] .m-k text { fill: #13287a; } :root[data-espace="gerance"] .m-k .m-barre { fill: #fbb900; }
+:root[data-espace="gerance"] .m-tete { background: linear-gradient(160deg, #0e1e5e, #13287a 55%, #1d3894); box-shadow: 0 8px 21px -13px rgba(14, 30, 94, .7), inset 0 -3px 0 var(--logo-barre); }
+:root[data-espace="gerance"] .m-k text { fill: #13287a; }
 :root[data-espace="gerance"] .m-onglets a.actif span { color: #fbb900; }
 @media (prefers-color-scheme: dark) {
   :root[data-espace="gerance"] { --marine: #9db4ff; --marine-fonce: #d6e0ff; --marine-clair: #b9c9ff; --ciel: #9db4ff; --fond: #0e1226; --onglet-actif: #9db4ff; }
