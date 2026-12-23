@@ -152,7 +152,7 @@ body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", R
   background: radial-gradient(70% 40% at 100% 0%, rgba(157, 200, 231, .55), transparent 70%), radial-gradient(60% 35% at 0% 100%, rgba(81, 87, 184, .13), transparent 70%), var(--fond) fixed; }
 @media (prefers-color-scheme: dark) { body { background: radial-gradient(70% 40% at 100% 0%, rgba(81, 87, 184, .35), transparent 70%), var(--fond) fixed; } }
 /* en-tête : marine, coins bas arrondis ; base chargée en pastille (ouvre la page Base) */
-.m-tete { background: linear-gradient(160deg, #232766, #292d77 55%, #2f3a8f); border-radius: 0 0 21px 21px; box-shadow: 0 8px 21px -13px rgba(27, 30, 85, .7);
+.m-tete { background: linear-gradient(160deg, #232766, #292d77 55%, #2f3a8f); border-radius: 0 0 21px 21px; box-shadow: 0 8px 21px -13px rgba(27, 30, 85, .7), inset 0 -3px 0 #9dc8e7;
   padding: calc(8px + env(safe-area-inset-top)) 13px 8px 10px; }
 /* logo = bouton de bascule entre les espaces Syndic et Gérance, comme sur le PC */
 .m-logo { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; font-size: 17px; font-weight: 800; letter-spacing: .02em; cursor: pointer;
@@ -161,6 +161,7 @@ body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", R
 .m-logo:focus-visible { outline: 3px solid #9dc8e7; outline-offset: 2px; border-radius: 13px; }
 .m-logo .m-k { width: 32px; height: 32px; flex: none; } .m-k .m-barre { transition: fill .35s var(--doux); } /* barre bleue côté Syndic, jaune côté Gérance */
 .m-logo .m-bascule { width: 17px; height: 17px; flex: none; opacity: .85; }
+#m-espace-nom { display: inline-grid; flex: none; text-align: left; } #m-espace-nom::after { content: "Gérance"; height: 0; visibility: hidden; } /* toujours la largeur de « Gérance » : rien ne se décale d'un espace à l'autre */
 /* pastille de 34 px dessinée sur une zone tactile de 44 px */
 .m-base { position: relative; z-index: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 13px 0 11px; color: #fff; font-size: 12.5px; opacity: 1; white-space: nowrap; cursor: pointer;
   -webkit-tap-highlight-color: transparent; transition: transform .45s var(--ressort); }
@@ -320,5 +321,6 @@ button.m-puce { font: inherit; font-size: 14px; font-weight: 600; cursor: pointe
 .mg-gest .m-ligne { align-items: baseline; } .mg-gest .m-ligne small { display: block; font-size: 13px; font-weight: 500; color: var(--gris); }
 .mg-gest.total { border-color: var(--ciel); }
 /* petits écrans (moins de 375 px) */
+@media (max-width: 389px) { .m-logo { gap: 6px; padding-right: 2px; } .m-base { padding: 0 10px 0 8px; } } /* iPhone mini, SE : l'en-tête garde sa marge de 13 px */
 @media (max-width: 374px) { .m-base .m-large { display: none; } .m-segment a { font-size: 13px; } }
 @media (max-width: 340px) { .m-onglets a { font-size: 12px; } }
