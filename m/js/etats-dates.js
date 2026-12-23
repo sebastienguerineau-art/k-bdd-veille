@@ -94,6 +94,7 @@
   const decouper = (brut) => { const i = brut.search(/\r?\n\r?\n/); return i < 0 ? [brut, ""] : [brut.slice(0, i), brut.slice(i).replace(/^\r?\n\r?\n/, "")]; };
   const texteHtml = (html) => String(html).replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n)));
+  M.mime = { decodeur, base64, qp, entetes, decouper, octetsBinaires, texteHtml }; // aussi pour la signature des mails (js/signature-mail.js)
   /** Corps texte d'une partie MIME (texte brut de préférence, sinon HTML converti) ; parcourt les parties multiples. */
   const corpsPartie = (h, corps) => {
     const type = (h["content-type"] || "text/plain").toLowerCase(), bord = (h["content-type"] || "").match(/boundary="?([^";]+)"?/i);
