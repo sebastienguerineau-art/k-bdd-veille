@@ -66,7 +66,7 @@
       incidents_bq: [],       // incidents sur les comptes des copros (export CIC « Vos incidents de paiement ») : {date, copro, type, contrepartie, montant, code_motif, motif, statut, note}
       veille: { suivi: {}, manuels: [], mots_cles: "" }, // veille juridique : suivi par article {statut, note}, infos saisies, mots-clés du cabinet
       // espace Gérance (js/gerance.js) : saisies seulement ; les extractions cm-*.js restent dans RESSOURCES\GERANCE (cache du navigateur)
-      gerance: { params: {}, notes_attente: {}, notes_honoraires: {}, releves: {}, histo_attente: { v: 1, lib: {}, snaps: [] }, histo_portefeuille: { v: 1, snaps: [] } },
+      gerance: { params: {}, notes_attente: {}, groupes_ecartes: {}, notes_honoraires: {}, releves: {}, histo_attente: { v: 1, lib: {}, snaps: [] }, histo_portefeuille: { v: 1, snaps: [] } },
       journal: [],
       compteur: 1,
       modifie_le: "",
