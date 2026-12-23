@@ -311,7 +311,7 @@ button.m-puce { font: inherit; font-size: 14px; font-weight: 600; cursor: pointe
 .m-liste li.mg-ecr { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 13px; }
 .m-montant small { color: var(--gris); font-size: 13px; }
 .mg-note { font-style: italic; }
-.mg-compte { display: flex; flex-direction: column; min-width: 0; } .mg-compte small { font-size: 13px; font-weight: 500; color: var(--gris); overflow-wrap: anywhere; }
+.mg-note-compte { margin: 8px 0 0; font-size: 14px; color: var(--gris); }
 .m-section > summary .m-n { flex: none; }
 .mg-controles { display: grid; gap: 13px; margin-bottom: 13px; }
 .m-lien-carte .m-txt small { font-weight: 500; }

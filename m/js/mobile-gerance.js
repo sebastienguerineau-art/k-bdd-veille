@@ -50,16 +50,17 @@
     /** Rappel du filtre sur les pages qui n'ont pas la liste de choix. */
     const filtreActif = (D) => (gest(D) ? `<div class="m-filtres"><button type="button" class="m-puce actif" data-gest-tous>${h(nomGest(D, gest(D)))} ✕</button></div>` : "");
     /** Fil des pages traversées : une fiche ramène à la liste d'où l'on vient (impayés, dépôts, mandat…), à la même hauteur et avec le même nombre de lignes. */
-    const DETAIL = ["fiche", "mandat"], NOMS = { "": "Synthèse", locataires: "Locataires et lots", impayes: "Impayés", controles: "Contrôles", banque: "Rapprochements", attente: "Comptes d'attente", depots: "Dépôts de garantie", reguls: "Régularisations", honoraires: "Honoraires", portefeuille: "Portefeuille", fiche: "Fiche", mandat: "Mandat" };
+    const DETAIL = ["fiche", "mandat", "compte"], NOMS = { "": "Synthèse", locataires: "Locataires et lots", impayes: "Impayés", controles: "Contrôles", banque: "Rapprochements", attente: "Comptes d'attente", depots: "Dépôts de garantie", reguls: "Régularisations", honoraires: "Honoraires", portefeuille: "Portefeuille", fiche: "Fiche", mandat: "Mandat", compte: "Compte" };
     let fil = [], aRetrouver = null;
     const suivre = (r) => {
       const lien = location.hash, dernier = fil[fil.length - 1], i = fil.findIndex((x) => x.lien === lien);
       if (dernier && dernier.lien !== lien) Object.assign(dernier, { y: window.scrollY, n: suite ? suite.n : 0 });
       aRetrouver = i >= 0 && i < fil.length - 1 ? fil[i] : null;
       if (r.page === "locataires" && i < 0 && !(dernier && dernier.page === "locataires")) recherche = "";
-      if (i >= 0) fil = fil.slice(0, i + 1); else fil = [...(DETAIL.includes(r.page) ? fil : []), { lien, page: r.page, nom: NOMS[r.page] || "Synthèse" }];
+      const etape = { lien, page: r.page, arg: r.arg, nom: NOMS[r.page] || "Synthèse" }, meme = dernier && DETAIL.includes(r.page) && dernier.page === r.page && dernier.arg === r.arg;
+      if (i >= 0) fil = fil.slice(0, i + 1); else fil = [...(DETAIL.includes(r.page) ? (meme ? fil.slice(0, -1) : fil) : []), etape]; // un filtre de la même fiche n'est pas une étape
     };
-    const retourFil = () => { const p = fil[fil.length - 2]; return p ? retour(p.lien, h(p.nom)) : retour("#/g/locataires", "Locataires et lots"); };
+    const retourFil = (lien = "#/g/locataires", nom = "Locataires et lots") => { const p = fil[fil.length - 2]; return p ? retour(p.lien, h(p.nom)) : retour(lien, nom); };
     const segments = (L, actif) => `<div class="m-segment" role="tablist">${L.map(([k, l, lien]) => `<a href="${lien}" class="${k === actif ? "actif" : ""}" role="tab" aria-selected="${k === actif}">${l}</a>`).join("")}</div>`;
     const retour = (lien, l) => `<a class="m-retour" href="${lien}">← ${l}</a>`;
     const sansRequetes = '<p class="m-muted">Cette partie attend les requêtes du portefeuille : sur le PC, Gérance › Portefeuille donne la marche à suivre.</p>';
@@ -195,14 +196,36 @@
           <span class="m-montant"><b class="${x.age > D.seuils.rbJ2 ? "m-du" : ""}">${euro(x.mt)}</b></span></li>`, rien("Aucune écriture à cet endroit."))}
         ${gest(D) ? "" : section("Relevés des derniers mois", `<ul class="m-liste compacte">${r.evo.slice().reverse().map(([f, n, a, k, t]) => `<li><span class="m-txt"><b>${h(mois(f))}</b><small>${pl(n, "non pointée", "non pointées")}, ${euro0(a)}</small></span>${pastille(ETAT[k] || "neutre", h(k === "ok" ? "juste" : k === "alerte" ? (/écart/.test(t) ? "écart" : "manque") : "à venir"))}</li>`).join("")}</ul>`)}`;
     };
+    /** Comptes d'attente affichés : ceux qui ont des lignes du gestionnaire choisi ; L : ses lignes à justifier. Statut et explication d'une ligne : saisis sur le PC. */
+    const comptesAttente = (D) => { const g = gest(D); return D.comptes.map((c, i) => ({ ...c, L: D.lignes.filter((l) => l.i === i && (!g || l.g === g)) })).filter((c) => !g || c.L.length).sort((a, b) => Math.abs(b.solde) - Math.abs(a.solde)); };
+    const noteLigne = (k) => notesAttente()[k] || {}, noteCompte = (c) => noteLigne(`C:${c.cle}`).t || ""; // clé d'un compte : G.caCleCompte
+    const statutLigne = (D, l) => D.lib.ca.find((x) => x[0] === (noteLigne(l.k).s || "")) || D.lib.ca[0];
+    const pastilleSolde = (D, c) => (c.depuis ? pastille(c.age > D.seuils.caJ2 ? "alerte" : c.age > D.seuils.caJ1 ? "retard" : "neutre", pl(c.age, "jour")) : "");
     const vueAttente = (D) => {
       if (!D.ca) return `${retour("#/g/controles", "Contrôles")}<h1 class="m-h1">Comptes d'attente</h1>${absent("des comptes d'attente")}`;
-      const g = gest(D), notes = notesAttente(), stat = (k) => { const n = notes[k] || {}; return [D.lib.ca.find((x) => x[0] === (n.s || "")) || D.lib.ca[0], n.t || ""]; };
-      const C = D.comptes.map((c, i) => ({ ...c, L: D.lignes.filter((l) => l.i === i && (!g || l.g === g)) })).filter((c) => !g || c.L.length).sort((a, b) => Math.abs(b.solde) - Math.abs(a.solde));
+      const C = comptesAttente(D);
       return `${retour("#/g/controles", "Contrôles")}<h1 class="m-h1">Comptes d'attente</h1><p class="m-sous">Situation au ${date(D.reference)} · ${pl(C.reduce((a, c) => a + c.L.length, 0), "ligne")} à justifier</p>${filtreActif(D)}
-        ${C.map((c, i) => section(`<span class="mg-compte"><span>${h(c.num)}</span><small>${h(c.aux || c.lib)}</small></span>`, `${ligne("Solde", euro(c.solde))}${ligne("Constitué depuis le", c.depuis ? `${date(c.depuis)} ${pastille(c.age > D.seuils.caJ2 ? "alerte" : c.age > D.seuils.caJ1 ? "retard" : "neutre", pl(c.age, "jour"))}` : "")}
-          ${c.L.length ? `<ul class="m-liste compacte">${c.L.map((l) => { const [[, lib, cls], t] = stat(l.k); return `<li><span class="m-txt"><b>${h(l.lib)}</b><small>${date(l.d)}${l.m ? ` · mandat ${h(l.m)}` : ""}${l.tiers ? ` · ${h(l.tiers)}` : ""}</small>${t ? `<small class="mg-note">${h(t)}</small>` : ""}</span><span class="m-montant"><b>${euro(l.mt)}</b>${pastille(cls, h(lib))}</span></li>`; }).join("")}</ul>` : '<p class="m-muted">Aucune ligne à justifier.</p>'}`,
-          i === 0 && C.length < 4, ` <span class="m-n ${c.age > D.seuils.caJ2 ? "alerte" : ""}">${euro0(c.solde)}</span>`)).join("") || rien("Tous les comptes sont soldés.")}`;
+        ${liste(C, (c) => `<li><a href="#/g/compte/${encodeURIComponent(c.cle)}"><span class="m-txt"><b>${h(c.num)} · ${h(c.aux || c.lib)}</b><small>${pl(c.L.length, "ligne")} à justifier</small>${noteCompte(c) ? `<small class="mg-note">${h(noteCompte(c))}</small>` : ""}</span>
+          <span class="m-montant"><b>${euro(c.solde)}</b>${pastilleSolde(D, c)}</span></a></li>`, rien("Tous les comptes sont soldés."))}`;
+    };
+    // ---- un compte : ses lignes à justifier, par statut, avec une recherche quand il y en a beaucoup
+    let chercheCompte = { cle: "", q: "" };
+    const lignesCompte = (D, c, f) => { const mots = U.normaliser(chercheCompte.q).trim().split(/\s+/).filter(Boolean); return c.L.filter((l) => (!f || (noteLigne(l.k).s || "rien") === f)
+      && (!mots.length || ((t) => mots.every((m) => t.includes(m)))(U.normaliser(`${l.lib} ${l.tiers} ${l.m || ""} ${date(l.d)} ${euro(l.mt)} ${euro(l.mt).replace(/[\s\u00a0\u202f]/g, "")} ${noteLigne(l.k).t || ""}`)))); };
+    const listeLignes = (D, c, f) => { const L = lignesCompte(D, c, f), q = chercheCompte.q.trim(); return `${q || f ? `<p class="m-sous">${pl(L.length, "ligne")} · ${euro(L.reduce((a, l) => a + l.mt, 0))}</p>` : ""}${liste(L, (l) => { const [, lib, cls] = statutLigne(D, l), t = noteLigne(l.k).t;
+      return `<li class="mg-ecr"><span class="m-txt"><b>${h(l.lib)}</b><small>${date(l.d)}${l.m ? ` · mandat ${h(l.m)}` : ""}${l.tiers ? ` · ${h(l.tiers)}` : ""}</small>${t ? `<small class="mg-note">${h(t)}</small>` : ""}</span><span class="m-montant"><b>${euro(l.mt)}</b>${pastille(cls, h(lib))}</span></li>`; },
+      q || f ? '<p class="m-muted">Aucune ligne ne correspond.</p>' : rien("Aucune ligne à justifier."))}`; };
+    const vueCompte = (D, params, cle) => {
+      const c = D.ca && comptesAttente(D).find((x) => String(x.cle) === String(cle)), vers = () => retourFil("#/g/attente", "Comptes d'attente");
+      if (!c) return `${vers()}<p class="m-muted">Compte introuvable dans la base chargée${gest(D) ? ", ou sans ligne pour ce gestionnaire" : ""}.</p>${filtreActif(D)}`;
+      if (chercheCompte.cle !== c.cle) chercheCompte = { cle: c.cle, q: "" };
+      const nb2 = {}; c.L.forEach((l) => { const x = noteLigne(l.k).s || "rien"; nb2[x] = (nb2[x] || 0) + 1; });
+      const S2 = [["rien", "Sans suivi"], ...D.lib.ca.filter((x) => x[0]).map((x) => [x[0], x[1]])].filter(([k]) => nb2[k] || k === params.f), ici = `#/g/compte/${encodeURIComponent(c.cle)}`;
+      return `${vers()}<h1 class="m-h1">${h(c.num)} <small>${h(c.aux || c.lib)}</small></h1><p class="m-sous">Situation au ${date(D.reference)}</p>${filtreActif(D)}
+        <div class="m-carte">${ligne("Solde", euro(c.solde))}${ligne("Constitué depuis le", c.depuis ? `${date(c.depuis)} ${pastilleSolde(D, c)}` : "")}${ligne("À justifier", `${pl(c.L.length, "ligne")} · ${euro(c.L.reduce((a, l) => a + l.mt, 0))}`)}${noteCompte(c) ? `<p class="mg-note mg-note-compte">${h(noteCompte(c))}</p>` : ""}</div>
+        ${S2.length > 1 || params.f ? `<div class="m-filtres">${S2.map(([k, l]) => `<a class="m-puce ${k === params.f ? "actif" : ""}" href="${ici}${k === params.f ? "" : `?f=${k}`}">${h(l)} (${nb(nb2[k] || 0)})${k === params.f ? " ✕" : ""}</a>`).join("")}</div>` : ""}
+        ${c.L.length > 12 ? `<input type="search" id="mg-cherche-compte" class="m-cherche" placeholder="Libellé, tiers, mandat, montant…" aria-label="Chercher dans les lignes du compte" autocomplete="off" value="${h(chercheCompte.q)}">` : ""}
+        <div id="mg-lignes">${listeLignes(D, c, params.f || "")}</div>`;
     };
     const DG = { retard: ["Retard", ["retard"]], arestituer: ["À rendre", ["arest", "proche"]], anomalies: ["Anomalies", ["debiteur", "incomplet", "sup", "partiel"]] };
     const vueDepots = (D, params) => {
@@ -251,14 +274,14 @@
         ${sans ? `<p class="m-aide">Le total du service compte aussi ${pl(sans, "lot")} sans gestionnaire dans SPI.</p>` : ""}<p class="m-aide">En rouge : impayés nettement au-dessus de la moyenne du service.</p>`;
     };
 
-    const VUES = { "": vueAccueil, locataires: vueLocataires, fiche: (D, p, arg) => vueFiche(D, arg), mandat: (D, p, arg) => vueMandat(D, arg), impayes: vueImpayes, controles: vueControles, banque: vueBanque, attente: vueAttente, depots: vueDepots, reguls: vueReguls, honoraires: vueHonoraires, portefeuille: vuePortefeuille };
+    const VUES = { "": vueAccueil, locataires: vueLocataires, fiche: (D, p, arg) => vueFiche(D, arg), mandat: (D, p, arg) => vueMandat(D, arg), impayes: vueImpayes, controles: vueControles, banque: vueBanque, attente: vueAttente, compte: vueCompte, depots: vueDepots, reguls: vueReguls, honoraires: vueHonoraires, portefeuille: vuePortefeuille };
     const ICONES = {
       accueil: svg('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>'), locataires: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>'),
       impayes: svg('<path d="M18 7a7 7 0 1 0 0 10"/><path d="M4 10.5h9M4 13.5h8"/>'), controles: svg('<path d="M4 6h10M4 12h10M4 18h6"/><path d="m16 16 2 2 4-4.5"/>'), portefeuille: svg('<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M2 21h20"/>'),
     };
     return {
       onglets: [["", "Accueil", ICONES.accueil], ["locataires", "Locataires", ICONES.locataires], ["impayes", "Impayés", ICONES.impayes], ["controles", "Contrôles", ICONES.controles], ["portefeuille", "Portefeuille", ICONES.portefeuille]],
-      actif: { fiche: "locataires", mandat: "locataires", banque: "controles", attente: "controles", depots: "controles", reguls: "controles", honoraires: "controles" },
+      actif: { fiche: "locataires", mandat: "locataires", banque: "controles", attente: "controles", compte: "controles", depots: "controles", reguls: "controles", honoraires: "controles" },
       /** Contenu de la page r = {page, arg, params} ; sans résumé dans la sauvegarde, dit quoi faire. */
       afficher: (r) => {
         suivre(r); suite = null;
@@ -280,6 +303,8 @@
         if (aRetrouver) { while (suite && $("#mg-suite") && suite.n < aRetrouver.n) $("#mg-suite").click(); window.scrollTo(0, aRetrouver.y || 0); }
         const q = $("#mg-cherche");
         if (q) q.addEventListener("input", () => { recherche = q.value; $("#mg-resultats").innerHTML = listeFiches(D, r.params); brancherSuite(); });
+        const qc = $("#mg-cherche-compte");
+        if (qc) qc.addEventListener("input", () => { chercheCompte.q = qc.value; const c = comptesAttente(D).find((x) => String(x.cle) === r.arg); if (c) { $("#mg-lignes").innerHTML = listeLignes(D, c, r.params.f || ""); brancherSuite(); } });
       },
     };
   };
