@@ -40,6 +40,11 @@
   const section = (titre, corps, ouvert = false, badge = "") => (corps ? `<details class="m-section" ${ouvert ? "open" : ""}><summary>${titre}${badge}</summary><div class="m-corps">${corps}</div></details>` : "");
   const lienCopro = (c) => `#/copro/${encodeURIComponent(c.numero)}`;
 
+  /* Choix de la sauvegarde. Sans type de fichier, l'iPhone affiche d'abord un menu (photos, appareil photo, fichiers) ; avec des types qui ne sont ni photo
+     ni vidéo, la liste des fichiers s'ouvre directement. « octet-stream » vaut pour n'importe quel fichier : « .json » seul grisait la sauvegarde dans OneDrive. */
+  const TYPES_SAUVEGARDE = "application/octet-stream,application/json,text/plain";
+  const CHOIX_SAUVEGARDE = `<input type="file" data-charger-base accept="${TYPES_SAUVEGARDE}" hidden>`;
+
   // ------------------------------------------------------------------ accueil
   const JOURS_BASE_ANCIENNE = 2;
   /** Âge de la base chargée en jours (date de la sauvegarde), null si inconnu. */
@@ -72,7 +77,7 @@
     const age = ageBase();
     return age !== null && age > JOURS_BASE_ANCIENNE ? `<div class="m-base-ancienne"><div><b>Base du ${h(new Date(base().base_du).toLocaleDateString("fr-FR"))}</b>
         <span>il y a ${age} jours : rechargez la dernière sauvegarde OneDrive</span></div>
-        <label class="m-bouton primaire">Recharger<input type="file" data-charger-base hidden></label></div>` : "";
+        <label class="m-bouton primaire">Recharger${CHOIX_SAUVEGARDE}</label></div>` : "";
   };
   const lienBase = () => `<a class="m-lien-carte m-lien-base" href="#/base"><span class="m-txt"><b>Base sur ce téléphone</b><small>${base() && base().charge_le ? `chargée le ${h(String(base().charge_le).slice(0, 16))} · ` : ""}détails, effacement</small></span><span aria-hidden="true">→</span></a>`;
   const vueAccueil = () => {
@@ -336,9 +341,12 @@
     const b = base(), g = (S.db.gerance || {}).mobile;
     return `<h1 class="m-h1">Base</h1>
       ${b ? `<div class="m-carte">${ligne("Fichier", h(b.fichier))}${ligne("Sauvegarde du", h(b.fichier_du))}${ligne("Chargée le", h(b.charge_le))}${ligne("Copros", Object.keys(S.db.copros).length)}${ligne("Gérance", g ? `extraction du ${U.jjmmaaaa(g.reference)}` : "absente de cette sauvegarde")}</div>` : ""}
-      <label class="m-bouton primaire">${b ? "Recharger depuis OneDrive" : "Charger la base depuis OneDrive"}<input type="file" id="m-fichier" data-charger-base hidden></label>
-      <p class="m-aide">Dans la fenêtre qui s'ouvre, choisissez <b>OneDrive</b> puis <b>BASE DE DONNÉES › K-BDD - sauvegarde.json</b>.
-        Sur iPhone : « Parcourir » › OneDrive. Sur Android : menu ☰ › OneDrive.</p>
+      <label class="m-bouton primaire">${b ? "Recharger depuis OneDrive" : "Charger la base depuis OneDrive"}${CHOIX_SAUVEGARDE}</label>
+      <p class="m-aide">Touchez <b>K-BDD - sauvegarde.json</b> dans «&nbsp;Récents&nbsp;». Sinon : «&nbsp;Explorer&nbsp;» › OneDrive › BASE DE DONNÉES (sur Android : menu ☰ › OneDrive).</p>
+      ${section("La sauvegarde n'apparaît pas ?", `<p class="m-aide"><b>OneDrive n'est pas dans la liste.</b> Ouvrez l'application Fichiers de l'iPhone, touchez «&nbsp;Explorer&nbsp;», puis ⋯ › «&nbsp;Modifier&nbsp;», et activez OneDrive.</p>
+        <p class="m-aide"><b>OneDrive n'y revient pas.</b> Dans l'application OneDrive, touchez ⋯ à côté de la sauvegarde, puis «&nbsp;Partager&nbsp;» › «&nbsp;Enregistrer dans Fichiers&nbsp;». Elle apparaît ensuite dans «&nbsp;Récents&nbsp;».</p>
+        <p class="m-aide"><b>La sauvegarde est grisée.</b> Choisissez-la sans filtre :</p>
+        <label class="m-bouton">Choisir sans filtre<input type="file" data-charger-base hidden></label>`)}
       <p class="m-aide">Pour recharger depuis n'importe quelle page : touchez la pastille « base du … » en haut à droite.</p>
       <p class="m-aide">Consultation seule : rien n'est modifié ni envoyé. La base reste dans ce téléphone jusqu'à son effacement.</p>
       ${b ? '<button class="m-bouton danger" id="m-effacer">Effacer la base de ce téléphone</button>' : ""}`;
@@ -359,15 +367,23 @@
     } catch (err) { message(`Fichier illisible : ${err.message}`, true); }
   };
   /** Choix du fichier de sauvegarde dans la page (page Base, bandeau « base ancienne », accueil sans base). */
-  const brancherChargement = () => $$("[data-charger-base]").forEach((x) => x.addEventListener("change", (e) => chargerFichier(e)));
+  const brancherChargement = () => $$("[data-charger-base]").forEach((x) => { x.addEventListener("change", (e) => chargerFichier(e)); x.addEventListener("cancel", aiderChoix); });
+  /** Liste refermée sans rien choisir : la sauvegarde y est peut-être absente ou grisée, l'aide est à un toucher (déjà ouverte sur la page Base). */
+  const aiderChoix = () => {
+    if (route().page === "base") { const aide = $("#m-page .m-section"); aide.open = true; aide.scrollIntoView({ block: "nearest" }); return; }
+    message("La sauvegarde n'apparaît pas ?", false, { lien: "#/base?aide", libelle: "Voir l'aide" });
+  };
   /** Pastille de l'en-tête : branchée une seule fois (l'en-tête n'est jamais redessiné). */
   const brancherTete = () => {
     const chip = $("#m-base"), fichier = $("#m-base-fichier");
     $("#m-espace").addEventListener("click", basculerEspace);
+    fichier.accept = TYPES_SAUVEGARDE;
     fichier.addEventListener("change", (e) => chargerFichier(e, { surPlace: true }));
+    fichier.addEventListener("cancel", aiderChoix);
     chip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fichier.click(); } });
   };
-  const brancherBase = () => {
+  const brancherBase = (params) => {
+    if ("aide" in params) aiderChoix();
     const b = $("#m-effacer");
     if (b) b.addEventListener("click", async () => {
       if (!confirm("Effacer la base K-BDD de ce téléphone ?")) return;
@@ -583,9 +599,12 @@
     bouton.title = `Espace ${NOMS_ESPACE[r.espace]} : passer à l'espace ${autre}`; bouton.setAttribute("aria-label", bouton.title);
     memo.set("espace", r.espace); if (r.page !== "base") memo.set(`espace.page.${r.espace}`, location.hash || ACCUEIL_ESPACE[r.espace]);
   };
-  const message = (t, erreur) => {
-    const m = document.createElement("div"); m.className = `m-toast ${erreur ? "erreur" : ""}`; m.textContent = t;
-    document.body.appendChild(m); setTimeout(() => m.remove(), erreur ? 8000 : 3500);
+  /** Message bref en haut de l'écran. `suite` : { lien, libelle }, le message entier se touche alors pour aller à cette page. */
+  const message = (t, erreur, suite) => {
+    $$(".m-toast-lien").forEach((x) => x.remove()); // une proposition d'aide ne reste pas sous le message suivant
+    const m = document.createElement(suite ? "a" : "div"); m.className = `m-toast ${erreur ? "erreur" : ""}${suite ? "m-toast-lien" : ""}`; m.textContent = t;
+    if (suite) { m.href = suite.lien; const b = document.createElement("b"); b.textContent = suite.libelle; m.append(" ", b); m.addEventListener("click", () => m.remove()); }
+    document.body.appendChild(m); setTimeout(() => m.remove(), erreur || suite ? 8000 : 3500);
   };
   const afficher = () => {
     const r = route(), page = $("#m-page"), b = base();
@@ -599,8 +618,8 @@
     $("#m-onglets").innerHTML = O.onglets.map(([k, l, i]) => `<a href="${k || r.espace !== "gerance" ? `${O.racine}/${k}` : O.racine}" class="${ouvert === k ? "actif" : ""}"${ouvert === k ? ' aria-current="page"' : ""}><span>${i}</span>${l}</a>`).join("");
     if (vide() && !["base", "veille"].includes(r.page)) {
       page.innerHTML = `<div class="m-accueil-vide"><h1 class="m-h1">Bienvenue</h1><p>Chargez la sauvegarde OneDrive de K-BDD pour consulter vos copros sur ce téléphone.</p>
-        <label class="m-bouton primaire">Charger la base depuis OneDrive<input type="file" data-charger-base hidden></label>
-        <p class="m-aide">Dans la fenêtre qui s'ouvre : <b>OneDrive › BASE DE DONNÉES › K-BDD - sauvegarde.json</b>. Ensuite, la pastille en haut à droite recharge la base en un toucher.</p></div>`;
+        <label class="m-bouton primaire">Charger la base depuis OneDrive${CHOIX_SAUVEGARDE}</label>
+        <p class="m-aide">Dans la liste qui s'ouvre : «&nbsp;Explorer&nbsp;» › OneDrive › BASE DE DONNÉES › <b>K-BDD - sauvegarde.json</b>. Ensuite, la pastille en haut à droite ouvre directement cette liste.</p></div>`;
       brancherChargement();
       return;
     }
@@ -614,7 +633,7 @@
     if (r.page === "copros") brancherCopros();
     if (r.page === "copro") brancherCopro();
     if (r.page === "relances") brancherRelances();
-    if (r.page === "base") brancherBase();
+    if (r.page === "base") brancherBase(r.params);
     brancherChargement();
     if (r.page === "releves") brancherReleves();
     const pf = $("#m-pf");
