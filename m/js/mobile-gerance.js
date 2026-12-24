@@ -82,6 +82,8 @@
       if (p.dg && p.dg.retN) plus("alerte", `${pl(p.dg.retN, "dépôt")} de garantie à rendre, en retard`, `${euro0(p.dg.ret)} · plus de ${s.dgJ2} jours après le départ`, "#/g/depots");
       if (p.rb && p.rb.old) plus("alerte", `${pl(p.rb.old, "écriture")} de banque à justifier`, `non pointée${p.rb.old > 1 ? "s" : ""} depuis plus de ${s.rbJ2} jours`, "#/g/banque?f=anciennes");
       if (!g && D.rb && D.rb.etat === "manque") plus("alerte", `Relevé de ${mois(D.rb.date)} pas encore rapproché`, "dans SPI", "#/g/banque");
+      const dq = desequilibres(D);
+      if (dq.length) plus("alerte", "Lignes justifiées qui ne se compensent pas", dq.length > 1 ? `dans ${nb(dq.length)} comptes d'attente` : `${dq[0].c.num} ${dq[0].c.aux || dq[0].c.lib} : ${signe(dq[0].mt)}`, dq.length > 1 ? "#/g/attente" : lienCause(dq[0].c));
       if (p.ca && p.ca.old) plus("alerte", `${pl(p.ca.old, "compte")} d'attente à apurer`, `solde de plus de ${s.caJ2} jours`, "#/g/attente");
       if (!g && D.ho && D.ho.tard) plus("alerte", "Honoraires : reversement attendu", D.ho.last ? `le dernier date de ${pl(D.ho.lastAge, "jour")}` : "aucun reversement connu", "#/g/honoraires");
       if (p.rg && p.rg.ret + p.rg.pre) plus("attention", `${pl(p.rg.ret + p.rg.pre, "régularisation")} de charges en retard`, p.rg.pre ? `dont ${nb(p.rg.pre)} de plus de 3 ans` : "", "#/g/reguls?f=retard");
@@ -176,7 +178,7 @@
       const carte = (titre, detail, lien, cls, etiquette) => `<a class="m-lien-carte mg-controle" href="${lien}"><span class="m-txt"><b>${titre}</b><small>${detail}</small></span>${pastille(cls, etiquette)}</a>`;
       const C = [];
       if (p.rb) C.push(carte("Rapprochements bancaires", `${pl(p.rb.n, "écriture non pointée", "écritures non pointées")} au ${date(D.rb.date)}`, "#/g/banque", p.rb.old ? "alerte" : "ok", p.rb.old ? `${nb(p.rb.old)} à justifier` : "✓ rien d'ancien"));
-      if (p.ca) C.push(carte("Comptes d'attente", `${pl(p.ca.n, "compte")} à solder · ${pl(p.ca.nl, "ligne")} à justifier`, "#/g/attente", p.ca.old ? "alerte" : p.ca.nl ? "retard" : "ok", p.ca.old ? `${nb(p.ca.old)} à apurer` : p.ca.nl ? "à justifier" : "✓ soldés"));
+      if (p.ca) C.push(carte("Comptes d'attente", `${pl(p.ca.n, "compte")} à solder · ${pl(p.ca.nl, "ligne")} à justifier${desequilibres(D).length ? " · <span class=\"m-du\">justifiées à revoir</span>" : ""}`, "#/g/attente", p.ca.old ? "alerte" : p.ca.nl ? "retard" : "ok", p.ca.old ? `${nb(p.ca.old)} à apurer` : p.ca.nl ? "à justifier" : "✓ soldés"));
       const caf = !g && bilanCaf();
       if (caf) C.push(carte("Bordereaux CAF", `${pl(caf.bordereaux, "bordereau lu", "bordereaux lus")}, le dernier du ${date(caf.dernier)}`, "#/g/caf", caf.ecarts ? "alerte" : caf.completer ? "retard" : caf.valider ? "info" : "ok", caf.ecarts ? pl(caf.ecarts, "écart") : caf.completer ? `${nb(caf.completer)} à compléter` : caf.valider ? `${nb(caf.valider)} à valider` : "✓ à jour"));
       if (p.dg) C.push(carte("Dépôts de garantie", `${euro0(p.dg.held)} détenus${p.dg.moy == null ? "" : ` · rendus en ${pl(p.dg.moy, "jour")} en moyenne`}`, "#/g/depots", p.dg.retN ? "alerte" : p.dg.ano ? "retard" : "ok", p.dg.retN ? `${nb(p.dg.retN)} en retard` : p.dg.ano ? pl(p.dg.ano, "anomalie") : "✓ à jour"));
@@ -202,26 +204,46 @@
     const comptesAttente = (D) => { const g = gest(D); return D.comptes.map((c, i) => ({ ...c, i, L: D.lignes.filter((l) => l.i === i && (!g || l.g === g)) })).filter((c) => !g || c.L.length).sort((a, b) => Math.abs(b.solde) - Math.abs(a.solde)); };
     const noteLigne = (k) => notesAttente()[k] || {}, noteCompte = (c) => noteLigne(`C:${c.cle}`).t || ""; // clé d'un compte : G.caCleCompte
     const statutLigne = (D, l) => D.lib.ca.find((x) => x[0] === (noteLigne(l.k).s || "")) || D.lib.ca[0];
-    /** Lignes qui vont ensemble dans un compte (groupes à somme nulle, js/gerance-groupes.js) : à valider sur le PC, ou déjà justifiés. Un groupe écarté sur le PC,
-        ou dont une partie seulement est justifiée, n'est plus montré. */
-    const groupesCompte = (D, c) => {
-      const g = gest(D), refus = (S.db.gerance && S.db.gerance.groupes_ecartes) || {};
-      return D.groupes.filter((x) => x.i === c.i).map((x) => ({ ...x, L: x.l.map((r) => D.lignes[r]) })).map((x) => ({ ...x, ok: x.L.filter((l) => noteLigne(l.k).s === "ok").length }))
-        .filter((x) => (!x.ok || x.ok === x.L.length) && !refus[x.L.map((l) => String(l.k)).sort().join(" ")] && (!g || x.L.some((l) => l.g === g))).sort((a, b) => a.ok - b.ok || b.sur - a.sur);
+    const somme = (L) => Math.round(L.reduce((a, l) => a + l.mt, 0) * 100) / 100, signe = (v) => `${v > 0 ? "+" : ""}${euro(v)}`;
+    const lienCause = (c) => `#/g/compte/${encodeURIComponent(c.cle)}?f=cause`;
+    /** Lots d'un compte : ses lignes justifiées qui portent la même lettre, donnée sur le PC (js/gerance-lots.js). « Justifiée » veut dire que les lignes se compensent : un lot dont la somme (mt)
+        n'est pas nulle est à revoir ; mot : ce qui lui manque. a et b, ses deux côtés : versement global et imputations pour les aides au logement, sinon crédits et débits.
+        Un lot est montré en entier, même si ses lignes sont à plusieurs gestionnaires. */
+    const lotsCompte = (D, c, tous = false) => {
+      const g = tous ? "" : gest(D), M = new Map();
+      D.lignes.forEach((l) => { const n = l.i === c.i ? noteLigne(l.k) : {}; if (n.s !== "ok") return; const x = n.l || ""; if (!M.has(x)) M.set(x, []); M.get(x).push(l); });
+      return [...M].map(([code, L]) => {
+        const mt = somme(L), caf = !!c.caf && (mt >= 0 || L.some((l) => l.v)), a = L.filter((l) => (caf ? l.v : l.mt < 0)), b = L.filter((l) => !a.includes(l));
+        const mot = !mt ? "" : !a.length ? (caf ? "versement absent" : "aucun crédit") : !b.length ? (caf ? "imputations absentes" : "aucun débit") : caf && mt > 0 ? `${euro(mt)} en trop` : `manque ${euro(Math.abs(mt))}`;
+        return { code, L, mt, caf, a, b, mot, t: L.map((l) => noteLigne(l.k).t).find(Boolean) || "" };
+      }).filter((x) => !g || x.L.some((l) => l.g === g)).sort((x, y) => !!y.mt - !!x.mt || x.code.length - y.code.length || x.code.localeCompare(y.code));
     };
-    const enLignes = (X) => X.reduce((a, x) => a + x.L.length, 0), aValider = (D, c) => enLignes(groupesCompte(D, c).filter((x) => !x.ok));
+    /** Comptes dont des lignes justifiées ne se compensent pas : [{c, X, mt}], les plus gros écarts d'abord. */
+    const desequilibres = (D, tous = false) => (tous ? D.comptes.map((c, i) => ({ ...c, i })) : comptesAttente(D)).map((c) => ({ c, X: lotsCompte(D, c, tous).filter((x) => x.mt) })).filter((x) => x.X.length)
+      .map((x) => ({ ...x, mt: Math.round(x.X.reduce((a, o) => a + o.mt, 0) * 100) / 100 })).sort((x, y) => Math.abs(y.mt) - Math.abs(x.mt));
+    /** Alerte d'un compte : ce qui ne se compense pas, et le chemin vers les lignes en cause. */
+    const alerteLots = ({ c, X, mt }, nommer = false) => { const n = X.reduce((a, x) => a + x.L.length, 0); return `<a class="m-note mg-alerte" href="${lienCause(c)}"><b>⚠ ${nommer ? `${h(c.num)} : des` : "Des"} lignes justifiées ne se compensent pas</b>
+      <span>${signe(mt)} · ${X.length > 1 ? `${nb(X.length)} lots à revoir` : `${X[0].code ? `lot ${h(X[0].code)}, ` : ""}${X[0].mot}`}. <i>Voir ${n > 1 ? `les ${nb(n)} lignes` : "la ligne"} →</i></span></a>`; };
+    /** Lignes qui vont ensemble dans un compte (groupes à somme nulle, js/gerance-groupes.js), à valider sur le PC. Un groupe écarté, ou dont une ligne est déjà justifiée,
+        n'est pas montré (les lignes justifiées se lisent par lot), sauf s'il apporte à un lot ouvert ce qui lui manque (complete). */
+    const groupesCompte = (D, c) => {
+      const g = gest(D), refus = (S.db.gerance && S.db.gerance.groupes_ecartes) || {}, ouvertes = new Set(lotsCompte(D, c, true).filter((x) => x.mt).flatMap((x) => x.L.map((l) => l.k)));
+      return D.groupes.filter((x) => x.i === c.i).map((x) => ({ ...x, L: x.l.map((r) => D.lignes[r]) })).map((x) => { const J = x.L.filter((l) => noteLigne(l.k).s === "ok"); return { ...x, J, complete: J.length > 0 && J.length < x.L.length && J.every((l) => ouvertes.has(l.k)) }; })
+        .filter((x) => (!x.J.length || x.complete) && !refus[x.L.map((l) => String(l.k)).sort().join(" ")] && (!g || x.L.some((l) => l.g === g))).sort((a, b) => b.complete - a.complete || b.sur - a.sur);
+    };
+    const enLignes = (X) => X.reduce((a, x) => a + x.L.length, 0), aValider = (D, c) => enLignes(groupesCompte(D, c));
     const pastilleSolde = (D, c) => (c.depuis ? pastille(c.age > D.seuils.caJ2 ? "alerte" : c.age > D.seuils.caJ1 ? "retard" : "neutre", pl(c.age, "jour")) : "");
     const vueAttente = (D) => {
       if (!D.ca) return `${retour("#/g/controles", "Contrôles")}<h1 class="m-h1">Comptes d'attente</h1>${absent("des comptes d'attente")}`;
-      const C = comptesAttente(D);
+      const C = comptesAttente(D), faux = new Map(desequilibres(D).map((x) => [x.c.cle, x.mt]));
       return `${retour("#/g/controles", "Contrôles")}<h1 class="m-h1">Comptes d'attente</h1><p class="m-sous">Situation au ${date(D.reference)} · ${pl(C.reduce((a, c) => a + c.L.length, 0), "ligne")} à justifier</p>${filtreActif(D)}
-        ${liste(C, (c) => `<li><a href="#/g/compte/${encodeURIComponent(c.cle)}"><span class="m-txt"><b>${h(c.num)} · ${h(c.aux || c.lib)}</b><small>${pl(c.L.length, "ligne")} à justifier${aValider(D, c) ? ` · ${nb(aValider(D, c))} vont ensemble` : ""}</small>${noteCompte(c) ? `<small class="mg-note">${h(noteCompte(c))}</small>` : ""}</span>
+        ${liste(C, (c) => `<li><a href="#/g/compte/${encodeURIComponent(c.cle)}"><span class="m-txt"><b>${h(c.num)} · ${h(c.aux || c.lib)}</b><small>${pl(c.L.length, "ligne")} à justifier${aValider(D, c) ? ` · ${nb(aValider(D, c))} vont ensemble` : ""}</small>${faux.has(c.cle) ? `<small class="m-du">⚠ justifiées : ${signe(faux.get(c.cle))}</small>` : ""}${noteCompte(c) ? `<small class="mg-note">${h(noteCompte(c))}</small>` : ""}</span>
           <span class="m-montant"><b>${euro(c.solde)}</b>${pastilleSolde(D, c)}</span></a></li>`, rien("Tous les comptes sont soldés."))}`;
     };
     /** Pointage des bordereaux CAF : bilan du PC (S.db.gerance.caf.bilan), tous gestionnaires confondus. La validation se fait sur le PC. */
     const bilanCaf = () => ((S.db.gerance || {}).caf || {}).bilan || null;
-    const vueCaf = () => {
-      const b = bilanCaf(), tete = `${retour("#/g/controles", "Contrôles")}<h1 class="m-h1">Bordereaux CAF</h1>`;
+    const vueCaf = (D) => {
+      const b = bilanCaf(), tete = `${retour("#/g/controles", "Contrôles")}<h1 class="m-h1">Bordereaux CAF</h1>${D.ca ? desequilibres(D, true).filter((x) => x.c.caf).map((x) => alerteLots(x, true)).join("") : ""}`;
       if (!b) return `${tete}<p class="m-muted">Aucun pointage dans la base chargée : déposez les bordereaux sur le PC, page Bordereaux CAF.</p>`;
       const compte = (n, cls) => (n ? pastille(cls, nb(n)) : pastille("ok", "✓ aucun"));
       return `${tete}<p class="m-sous">Pointage sur l'extraction du ${date(b.reference)}, tous gestionnaires</p>
@@ -234,23 +256,35 @@
       && (!mots.length || ((t) => mots.every((m) => t.includes(m)))(U.normaliser(`${l.lib} ${l.tiers} ${l.m || ""} ${date(l.d)} ${euro(l.mt)} ${euro(l.mt).replace(/[\s\u00a0\u202f]/g, "")} ${noteLigne(l.k).t || ""}`)))); };
     const ecriture = (l, dessous = "", etat = "") => `<li class="mg-ecr"><span class="m-txt"><b>${h(l.lib)}</b><small>${date(l.d)}${l.m ? ` · mandat ${h(l.m)}` : ""}${l.tiers ? ` · ${h(l.tiers)}` : ""}</small>${dessous}</span><span class="m-montant"><b>${euro(l.mt)}</b>${etat}</span></li>`;
     const listeGroupes = (D, c) => {
-      const X = groupesCompte(D, c), reste = X.filter((x) => !x.ok);
-      return `<p class="m-sous">${reste.length ? `${pl(reste.length, "groupe")} dont la somme est nulle, à valider sur le PC.` : X.length ? "Tous les groupes sont justifiés." : "Aucun groupe dans ce compte."}</p>${X.map((x) => { const J = x.L.map((l) => l.d).sort();
+      const X = groupesCompte(D, c);
+      return `<p class="m-sous">${X.length ? `${pl(X.length, "groupe")} dont la somme est nulle, à valider sur le PC.` : "Aucun groupe à valider dans ce compte."}</p>${X.map((x) => { const J = x.L.map((l) => l.d).sort();
         return section(`<span>${h(x.titre)}</span>`, `<p class="m-sous">${pl(x.L.length, "ligne")} · ${J[0] === J[J.length - 1] ? `le ${date(J[0])}` : `du ${date(J[0])} au ${date(J[J.length - 1])}`}</p><ul class="m-liste">${x.L.map((l) => ecriture(l)).join("")}</ul>`, false,
-          ` ${x.ok ? pastille("ok", "✓ justifié") : x.sur ? pastille("info", "à valider") : pastille("retard", "à vérifier")}`); }).join("")}`;
+          ` ${x.complete ? pastille("info", "contrepartie trouvée") : x.sur ? pastille("info", "à valider") : pastille("retard", "à vérifier")}`); }).join("")}`;
     };
-    const listeLignes = (D, c, f) => { const L = lignesCompte(D, c, f), q = chercheCompte.q.trim(); return `${q || f ? `<p class="m-sous">${pl(L.length, "ligne")} · ${euro(L.reduce((a, l) => a + l.mt, 0))}</p>` : ""}${liste(L, (l) => { const [, lib, cls] = statutLigne(D, l), t = noteLigne(l.k).t; return ecriture(l, t ? `<small class="mg-note">${h(t)}</small>` : "", pastille(cls, h(lib))); },
+    /** Lignes justifiées, lot par lot : ceux qui ne se compensent pas d'abord, dépliés. */
+    const titreLot = (t) => { const x = (/^Bordereau /.test(t) ? t.split(" : ")[0] : t).replace(/(\d) (?=\d{3}\b)|\s(?=€)/g, "$1\u00a0"); return x.length > 70 ? `${x.slice(0, 69)}…` : x; };
+    const listeLots = (D, c, ouvertsSeuls) => {
+      const X = lotsCompte(D, c).filter((x) => !ouvertsSeuls || x.mt), cote = (nom, L) => `${nom} <b>${L.length ? euro(somme(L)) : "aucun"}</b>${L.length > 1 ? ` (${nb(L.length)})` : ""}`;
+      return X.length ? X.map((x) => section(`<span>${x.code ? `Lot ${h(x.code)}` : "Lignes justifiées"}${x.t ? ` · ${h(titreLot(x.t))}` : ""}</span>`, `<p class="m-sous">${cote(x.caf ? "Versement global" : "Crédits", x.a)} · ${cote(x.caf ? "Imputations" : "Débits", x.b)}</p>
+        <ul class="m-liste">${x.L.map((l) => ecriture(l)).join("")}</ul>`, !!x.mt, ` ${x.mt ? pastille("alerte", x.mot) : pastille("ok", "✓ se compense")}`)).join("") : rien(ouvertsSeuls ? "Les lignes justifiées se compensent." : "Aucune ligne justifiée.");
+    };
+    const listeLignes = (D, c, f) => { const q = chercheCompte.q.trim(); if (!q && (f === "ok" || f === "cause")) return listeLots(D, c, f === "cause");
+      const X = lotsCompte(D, c, true), faux = new Set(X.filter((x) => x.mt).flatMap((x) => x.L.map((l) => l.k))), L = lignesCompte(D, c, f === "cause" ? "ok" : f).filter((l) => f !== "cause" || faux.has(l.k));
+      return `${q || f ? `<p class="m-sous">${pl(L.length, "ligne")} · ${euro(somme(L))}</p>` : ""}${liste(L, (l) => { const [, lib, cls] = statutLigne(D, l), { t, s, l: lot } = noteLigne(l.k); return ecriture(l, t ? `<small class="mg-note">${h(t)}</small>` : "", pastille(faux.has(l.k) ? "alerte" : cls, `${faux.has(l.k) ? "⚠ " : ""}${h(lib)}${s === "ok" && lot ? ` · ${h(lot)}` : ""}`)); },
       q || f ? '<p class="m-muted">Aucune ligne ne correspond.</p>' : rien("Aucune ligne à justifier."))}`; };
     const vueCompte = (D, params, cle) => {
       const c = D.ca && comptesAttente(D).find((x) => String(x.cle) === String(cle)), vers = () => retourFil("#/g/attente", "Comptes d'attente");
       if (!c) return `${vers()}<p class="m-muted">Compte introuvable dans la base chargée${gest(D) ? ", ou sans ligne pour ce gestionnaire" : ""}.</p>${filtreActif(D)}`;
       if (chercheCompte.cle !== c.cle) chercheCompte = { cle: c.cle, q: "" };
       const nb2 = {}; c.L.forEach((l) => { const x = noteLigne(l.k).s || "rien"; nb2[x] = (nb2[x] || 0) + 1; });
+      // reste à justifier (G.caReste) et contrôle des lots, comme dans la fenêtre du PC
+      const faites = c.L.filter((l) => noteLigne(l.k).s === "ok"), reste = c.L.length - faites.length, aFaire = somme(c.L.filter((l) => !faites.includes(l))), lots = lotsCompte(D, c), faux = desequilibres(D).find((x) => x.c.cle === c.cle);
+      if (faux || params.f === "cause") nb2.cause = faux ? faux.X.reduce((a, x) => a + x.L.length, 0) : 0;
       const ens = enLignes(groupesCompte(D, c)); if (ens) nb2.ens = ens;
-      const S2 = [["rien", "Sans suivi"], ...D.lib.ca.filter((x) => x[0]).map((x) => [x[0], x[1]]), ["ens", "Vont ensemble"]].filter(([k]) => nb2[k] || k === params.f), ici = `#/g/compte/${encodeURIComponent(c.cle)}`;
+      const S2 = [["rien", "Sans suivi"], ...D.lib.ca.filter((x) => x[0]).map((x) => [x[0], x[1]]), ["cause", "⚠ Ne se compensent pas"], ["ens", "Vont ensemble"]].filter(([k]) => nb2[k] || k === params.f), ici = `#/g/compte/${encodeURIComponent(c.cle)}`;
       return `${vers()}<h1 class="m-h1">${h(c.num)} <small>${h(c.aux || c.lib)}</small></h1><p class="m-sous">Situation au ${date(D.reference)}</p>${filtreActif(D)}
-        <div class="m-carte">${ligne("Solde", euro(c.solde))}${ligne("Constitué depuis le", c.depuis ? `${date(c.depuis)} ${pastilleSolde(D, c)}` : "")}${ligne("À justifier", `${pl(c.L.length, "ligne")} · ${euro(c.L.reduce((a, l) => a + l.mt, 0))}`)}${noteCompte(c) ? `<p class="mg-note mg-note-compte">${h(noteCompte(c))}</p>` : ""}</div>
-        ${S2.length > 1 || params.f ? `<div class="m-filtres">${S2.map(([k, l]) => `<a class="m-puce ${k === params.f ? "actif" : ""}" href="${ici}${k === params.f ? "" : `?f=${k}`}">${h(l)} (${nb(nb2[k] || 0)})${k === params.f ? " ✕" : ""}</a>`).join("")}</div>` : ""}
+        <div class="m-carte">${ligne("Solde", euro(c.solde))}${ligne("Constitué depuis le", c.depuis ? `${date(c.depuis)} ${pastilleSolde(D, c)}` : "")}${ligne("À justifier", `${pl(c.L.length, "ligne")} · ${euro(somme(c.L))}`)}${faites.length ? `${ligne("Reste à justifier", `${reste ? pl(reste, "ligne") : "aucune ligne"} · ${euro(aFaire)}${!faux && reste && !gest(D) && Math.abs(aFaire - c.solde) < 0.005 ? "<small>soit tout le solde</small>" : ""}`)}${ligne("Justifiées", faux ? `<span class="m-du">${signe(faux.mt)}</span> ${pastille("alerte", "⚠ à revoir")}` : pastille("ok", `✓ ${lots.length > 1 ? `${nb(lots.length)} lots se compensent` : "se compensent"}`))}` : ""}${noteCompte(c) ? `<p class="mg-note mg-note-compte">${h(noteCompte(c))}</p>` : ""}</div>${faux && params.f !== "cause" ? alerteLots(faux) : ""}
+        ${S2.length > 1 || params.f ? `<div class="m-filtres">${S2.map(([k, l]) => `<a class="m-puce ${k === "cause" ? "faux " : ""}${k === params.f ? "actif" : ""}" href="${ici}${k === params.f ? "" : `?f=${k}`}">${h(l)} (${nb(nb2[k] || 0)})${k === params.f ? " ✕" : ""}</a>`).join("")}</div>` : ""}
         ${c.L.length > 12 && params.f !== "ens" ? `<input type="search" id="mg-cherche-compte" class="m-cherche" placeholder="Libellé, tiers, mandat, montant…" aria-label="Chercher dans les lignes du compte" autocomplete="off" value="${h(chercheCompte.q)}">` : ""}
         <div id="mg-lignes">${params.f === "ens" ? listeGroupes(D, c) : listeLignes(D, c, params.f || "")}</div>`;
     };

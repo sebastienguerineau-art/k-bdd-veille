@@ -316,6 +316,9 @@ button.m-puce { font: inherit; font-size: 14px; font-weight: 600; cursor: pointe
 .m-liste li.mg-ecr { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 13px; }
 .m-montant small { color: var(--gris); font-size: 13px; }
 .mg-note { font-style: italic; }
+a.m-note.mg-alerte { display: block; min-height: 44px; margin: 13px 0; border-color: transparent; background: var(--rouge-clair); color: var(--rouge); text-decoration: none; } .mg-alerte b, .mg-alerte span { display: block; } .mg-alerte i { font-style: normal; font-weight: 700; white-space: nowrap; }
+.m-liste .m-txt small.m-du { color: var(--rouge); font-weight: 700; } .m-section .m-sous b { white-space: nowrap; }
+.m-puce.faux { background: var(--rouge-clair); border-color: transparent; color: var(--rouge); } .m-puce.faux.actif { background: var(--rouge); color: var(--blanc); }
 .mg-note-compte { margin: 8px 0 0; font-size: 14px; color: var(--gris); }
 .m-section > summary .m-n { flex: none; }
 .mg-controles { display: grid; gap: 13px; margin-bottom: 13px; }
