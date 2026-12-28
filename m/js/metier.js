@@ -24,7 +24,7 @@
     }
     numeros = numeros || new Set([c.numero]);
     const ft = M.rapprochementFondsTravaux(c, lignes, numeros);
-    const t = lignes.filter((l) => U.extraireNumeroCopro(l.libelle, numeros) === c.numero && !M.estCompteFondsTravaux(l.libelle) && l !== ft);
+    const t = lignes.filter((l) => U.extraireNumeroCopro(l.libelle, numeros) === c.numero && !M.estCompteFondsTravaux(l.libelle) && (!ft || l.rib !== ft.rib));
     return t.length ? t.reduce((a, b) => ((b.date_releve || "") > (a.date_releve || "") ? b : a)) : null;
   };
   /** Comptes bancaires (principal ou fonds travaux) rattachés à plusieurs copros actives : [{rib, libelle, copros: [{c, type}]}]. */
@@ -62,13 +62,16 @@
   };
   /** Libellé de compte de fonds travaux (loi ALUR) : livret, « FT », « fonds travaux », « ALUR ». */
   M.estCompteFondsTravaux = (libelle) => /\bLIVRET\b|(^|[\s-])FT\b|FONDS?\s+(DE\s+)?TRAVAUX|\bALUR\b/.test(U.normaliser(libelle));
-  /** Compte du fonds travaux d'une copro : libellé renseigné dans la fiche, sinon compte « livret / FT » portant son n°. */
+  /** Compte du fonds travaux d'une copro : libellé renseigné dans la fiche, sinon compte « livret / FT » portant son n°, sinon celui dont l'IBAN est noté dans la fiche
+      (un livret rattaché avant sa première écriture reste reconnu en entrant au contrôle rappro, quel que soit son libellé). */
   M.rapprochementFondsTravaux = (c, lignes = S.db.rapprochements, numeros) => {
     const cible = U.normaliser(c.compte_fonds_travaux);
     if (cible) { const t = lignes.filter((l) => U.normaliser(l.libelle) === cible); return t.length ? t[t.length - 1] : null; }
     numeros = numeros || new Set([c.numero]);
-    const t = lignes.filter((l) => U.extraireNumeroCopro(l.libelle, numeros) === c.numero && M.estCompteFondsTravaux(l.libelle));
-    return t.length ? t.reduce((a, b) => ((b.date_releve || "") > (a.date_releve || "") ? b : a)) : null;
+    const t = lignes.filter((l) => U.extraireNumeroCopro(l.libelle, numeros) === c.numero && M.estCompteFondsTravaux(l.libelle)), dernier = (L) => (L.length ? L.reduce((a, b) => ((b.date_releve || "") > (a.date_releve || "") ? b : a)) : null);
+    if (t.length) return dernier(t);
+    const note = String(c.iban_fonds_travaux || "").replace(/\s/g, "").slice(4, 25); // IBAN français : FR + clé, puis banque, guichet et compte
+    return /^\d{21}$/.test(note) ? dernier(lignes.filter((l) => String(l.rib || "").replace(/\D/g, "").slice(0, 21) === note)) : null;
   };
   /** ok = relevé du mois dernier rapproché ; retard = un mois ; alerte = au-delà */
   M.statutRapprochement = (d, ref) => {
