@@ -152,6 +152,18 @@
     for (const k of gardes) k.origine = `${parArrondi(k) === "même PDL" ? "contrat confirmé" : "ajout manuel"}`;
     return detaches;
   };
+  /** Comptes retirés à la main alors que leur contrat ICS est actif et qu'EDF les facture encore : retirer un compteur au n° arrondi, pour nettoyer,
+      détachait aussi le vrai compte de la copro. Proposés dans le bilan, jamais rattachés d'office (l'utilisateur les a retirés). */
+  const retiresARevoir = () => {
+    const c = facturesElec(), exclus = M.comptesExclus(), attaches = new Set(S.db.edf_comptes.map((k) => sansZeros(k.compte))), vus = new Set();
+    return ((S.db.contrats_ics || {}).liste || []).flatMap((x) => {
+      const z = sansZeros(x.contrat), l = c && c.parCompte[z];
+      if (x.energie !== "Électricité" || x.statut === "terminé" || !(S.copro(x.copro) || {}).actif || !exclus.has(z) || attaches.has(z) || vus.has(z) || !l || !l.some((y) => y.j > c.f0 - 100)) return [];
+      vus.add(z);
+      const y = l.filter((v) => v.s).pop() || {};
+      return [{ compte: z, copro: x.copro, site: y.s || x.objet || "", adresse: y.a || "" }];
+    });
+  };
   /** Base enregistrée avec des n° arrondis (version 1.489 et avant) : n° complétés, factures en double retirées, comptes rattachés à tort détachés.
       Appelé à chaque chargement de la base (S.normaliser), sans effet une fois la base réparée. Renvoie le bilan, gardé dans edf_factures.correction. */
   M.reparerFacturesEdf = (aujourdhui = U.aujourdhui()) => {
@@ -162,6 +174,7 @@
     Object.assign(f, encoder(lignes));
     M.anneesDepuisFactures();
     const detaches = detacherATort(); // avant les réglages : ceux de la copro vont à ses seuls compteurs
+    const retires = retiresARevoir(); // avant le filtre cabinet, qui écarte leurs factures
     const { att } = pdlCabinet(), nosFactures = (l) => l.filter((x) => att.has(sansZeros(x.c))).length, doublons = nosFactures(base) - nosFactures(lignes); // celles des copros, pas des autres agences
     apresFactures(traduction);
     if (S.db.contrats_ics && S.db.contrats_ics.rapport && S.db.contrats_ics.rapport.pdl_rattaches) S.db.contrats_ics.rapport.pdl_rattaches = S.db.contrats_ics.rapport.pdl_rattaches.filter((x) => !U.pdlAbime(x.pdl));
@@ -174,13 +187,14 @@
       return Object.entries(dates).filter(([a, le]) => ((S.db.edf_agreges || {})[a] === "factures EDF" && f.importe_le && le >= f.importe_le) || oublie(copro, a)).map(([a]) => ({ copro, annee: Number(a) }));
     });
     if (M.pdlACompleter().length) f.source = ""; // l'export du dossier est relu à la prochaine actualisation : nom des sites des compteurs à compléter
-    f.correction = { le: aujourdhui, doublons, detaches, attestations, vue: false }; // vue : bilan masqué par l'utilisateur
+    f.correction = { le: aujourdhui, doublons, detaches, retires, attestations, vue: false }; // vue : bilan masqué par l'utilisateur
     S.journal("Factures EDF", f.fichier || "", M.phraseCorrectionEdf(f.correction));
     return f.correction;
   };
   /** Bilan de la réparation en une phrase (message à l'ouverture, journal). */
   M.phraseCorrectionEdf = (x) => `N° de compteur EDF arrondis par Excel : ${x.doublons ? `${pluriel(x.doublons, "facture")} compté${x.doublons > 1 ? "es" : "e"} deux fois, corrigé` : "n° complétés"}${
     x.detaches.length ? ` · ${pluriel(x.detaches.length, "compte")} d'un autre immeuble détaché${x.detaches.length > 1 ? "s" : ""}` : ""}${
+    x.retires.length ? ` · ${pluriel(x.retires.length, "compte")} retiré${x.retires.length > 1 ? "s" : ""} à la main à revoir` : ""}${
     x.attestations.length ? ` · attestations OPERAT à refaire : ${x.attestations.map((y) => `${y.copro} (${y.annee})`).join(", ")}` : ""}`;
 
   /** Compteurs au n° incomplet des copros actives, ou d'une seule copro : [{rae, compte, copro, site, debut}]. */
@@ -460,11 +474,13 @@
     S.sauver();
     return res;
   };
-  /** Rattache un compte de facturation sans facture connue (nouveau contrat). */
+  /** Rattache un compte de facturation, avec ce que dit son contrat ICS s'il est connu (compte de charge, objet, statut). */
   M.ajouterCompteCopro = (numero, compte, reference = "") => {
     const z = sansZeros(compte);
     if (!z || S.db.edf_comptes.some((k) => sansZeros(k.compte) === z)) return false;
-    S.db.edf_comptes.push({ id: S.nouvelId(), compte: String(compte).trim(), copro: numero, reference, energie: "Électricité", origine: "ajout manuel" });
+    const x = ((S.db.contrats_ics || {}).liste || []).find((y) => sansZeros(y.contrat) === z && y.copro === numero);
+    S.db.edf_comptes.push({ id: S.nouvelId(), compte: String(compte).trim(), copro: numero, reference, energie: "Électricité",
+      ...(x ? { statut: x.statut, compte_charge: x.compte_charge, objet: x.objet, fournisseur: x.fournisseur, energie: x.energie, pdl_ics: x.pdl } : {}), origine: "ajout manuel" });
     S.db.edf_exclus = (S.db.edf_exclus || []).filter((x) => x !== z);
     S.sauver();
     return true;
