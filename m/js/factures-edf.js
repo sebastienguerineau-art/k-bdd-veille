@@ -165,9 +165,14 @@
     const { att } = pdlCabinet(), nosFactures = (l) => l.filter((x) => att.has(sansZeros(x.c))).length, doublons = nosFactures(base) - nosFactures(lignes); // celles des copros, pas des autres agences
     apresFactures(traduction);
     if (S.db.contrats_ics && S.db.contrats_ics.rapport && S.db.contrats_ics.rapport.pdl_rattaches) S.db.contrats_ics.rapport.pdl_rattaches = S.db.contrats_ics.rapport.pdl_rattaches.filter((x) => !U.pdlAbime(x.pdl));
-    // attestations OPERAT produites depuis l'import en cause, sur une année calculée d'après les factures : à refaire
-    const attestations = Object.entries(S.db.operat || {}).flatMap(([copro, o]) => Object.entries(o.generations || {})
-      .filter(([a, g]) => (S.db.edf_agreges || {})[a] === "factures EDF" && f.importe_le && (g.le || "") >= f.importe_le).map(([a]) => ({ copro, annee: Number(a) })));
+    // attestations OPERAT à refaire : produites depuis l'import en cause sur une année calculée d'après les factures (comptées deux fois),
+    // ou avec un compte oublié parce que l'export EDF l'écrit avec son zéro de tête et les rattachements sans (versions jusqu'à 1.489)
+    const oublie = (copro, a) => S.db.edf_comptes.some((k) => k.copro === copro && ((S.db.edf_conso || {})[a] || []).some((l) => l.conso_kwh && l.compte_facturation !== k.compte && sansZeros(l.compte_facturation) === sansZeros(k.compte)));
+    const attestations = Object.entries(S.db.operat || {}).flatMap(([copro, o]) => {
+      const iso = (le) => U.dateFr(String(le).slice(0, 10)) || String(le).slice(0, 10); // « envoyées » : 29/12/2026 14:05 ; « générées » : 2026-12-29
+      const dates = Object.fromEntries([...Object.entries(o.declarations || {}).map(([a, d]) => [a, d.attestations_le]), ...Object.entries(o.generations || {}).map(([a, g]) => [a, g.le])].filter(([, le]) => le).map(([a, le]) => [a, iso(le)]));
+      return Object.entries(dates).filter(([a, le]) => ((S.db.edf_agreges || {})[a] === "factures EDF" && f.importe_le && le >= f.importe_le) || oublie(copro, a)).map(([a]) => ({ copro, annee: Number(a) }));
+    });
     if (M.pdlACompleter().length) f.source = ""; // l'export du dossier est relu à la prochaine actualisation : nom des sites des compteurs à compléter
     f.correction = { le: aujourdhui, doublons, detaches, attestations, vue: false }; // vue : bilan masqué par l'utilisateur
     S.journal("Factures EDF", f.fichier || "", M.phraseCorrectionEdf(f.correction));
