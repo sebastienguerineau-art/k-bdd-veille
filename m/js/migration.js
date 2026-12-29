@@ -139,10 +139,10 @@
       }
       // Adresse : sites EDF rattachés à la copro
       if (!c.adresse) {
-        const comptes = new Set(S.db.edf_comptes.filter((k) => k.copro === num).map((k) => k.compte));
+        const comptes = new Set(S.db.edf_comptes.filter((k) => k.copro === num).map((k) => U.sansZeros(k.compte)));
         const freq = {};
         for (const lignes of Object.values(S.db.edf_conso)) for (const l of lignes) {
-          if (!comptes.has(l.compte_facturation)) continue;
+          if (!comptes.has(U.sansZeros(l.compte_facturation))) continue;
           const p = M.parseAdresseEdf(l.adresse);
           if (p) { const k = JSON.stringify(p); freq[k] = (freq[k] || 0) + 1; }
         }

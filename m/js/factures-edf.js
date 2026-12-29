@@ -1,18 +1,20 @@
 /* Export des factures EDF (espace client, CSV « date_facture;num_facture;compte_de_facturation;… ») : source principale des consommations.
    Les montants sont pris à la DATE DE FACTURE, comme la comptabilité et les synthèses EDF (vérifié : synthèse EDF 2025 = factures émises
    en 2025, au centime) ; d'où des consommations par exercice comptable sans prorata. L'export ne reprend pas les contrats clos :
-   les synthèses annuelles restent la source des comptes absents de l'export. Donne aussi l'historique compte ↔ PDL et les résiliations. */
+   les synthèses annuelles restent la source des comptes absents de l'export. Donne aussi l'historique compte ↔ PDL et les résiliations.
+   N° de compteur arrondis par Excel (export ouvert puis enregistré) : complétés à l'import et dans la base, voir pdl-edf.js. */
 (function (K) {
   "use strict";
   const U = K.U, S = K.S, I = K.I, M = K.M;
-  const sansZeros = (x) => String(x || "").trim().replace(/^0+/, "");
+  const sansZeros = U.sansZeros;
   const jour = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
   const isoJour = (j) => new Date(j * 864e5).toISOString().slice(0, 10);
   const nb = (x) => { const v = parseFloat(String(x || "").replace(/[\s\u00a0\u202f]/g, "").replace(",", ".")); return Number.isFinite(v) ? v : 0; };
 
   const estZip = (octets) => octets[0] === 0x50 && octets[1] === 0x4b && octets[2] === 0x03 && octets[3] === 0x04;
   const enTete = (texte) => texte.replace(/^(\uFEFF|ï»¿)/, "").replace(/"/g, "").trim().toLowerCase();
-  const estCsvFactures = (octets) => /^date_facture;num_facture;compte_de_facturation/.test(enTete(new TextDecoder("windows-1252").decode(octets.slice(0, 300))));
+  const EN_TETE = /^date_facture;num_facture;compte_de_facturation/;
+  const estCsvFactures = (octets) => EN_TETE.test(enTete(new TextDecoder("windows-1252").decode(octets.slice(0, 300))));
   /** CSV de l'export des factures EDF, tel quel ou dans le .zip téléchargé sur l'espace client. Renvoie les octets du CSV ou null. */
   I.csvFacturesEdf = (contenu) => {
     const octets = new Uint8Array(contenu);
@@ -23,9 +25,26 @@
     } catch (e) { console.warn(e); }
     return null;
   };
-  I.estFacturesEdf = (contenu) => !!I.csvFacturesEdf(contenu);
-  /** Date ISO : « 2024-07-22 » tel quel, « 22/07/2024 » (CSV réenregistré par Excel) converti. */
-  const dateIso = (v) => { const m = String(v || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(v || "").trim().slice(0, 10); };
+  /** Le même export ouvert dans Excel et enregistré en classeur (.xlsx) : lignes de cellules de la feuille des factures, ou null. Les n° de compteur
+      y sont entiers, alors que le CSV enregistré par Excel n'en garde que 6 chiffres. entete = true : reconnaissance seule. */
+  const feuillesFactures = new WeakMap(); // contenu du fichier → nom de sa feuille des factures ("" : aucune), pour ne pas relire un gros classeur
+  I.classeurFacturesEdf = (contenu, entete = false) => {
+    const octets = new Uint8Array(contenu), X = globalThis.XLSX;
+    if (!estZip(octets)) return null;
+    const lire = (options) => X.read(octets, { type: "array", dense: true, cellText: false, cellHTML: false, cellFormula: false, ...options });
+    const lignes = (wb, nom) => X.utils.sheet_to_json(wb.Sheets[nom], { header: 1, raw: true, defval: "" });
+    try {
+      if (!feuillesFactures.has(contenu)) { const wb = lire({ sheetRows: 1 }); feuillesFactures.set(contenu, wb.SheetNames.find((x) => EN_TETE.test(enTete((lignes(wb, x)[0] || []).slice(0, 3).join(";")))) || ""); }
+      const nom = feuillesFactures.get(contenu);
+      return !nom ? null : entete ? [] : lignes(lire({ sheets: [nom] }), nom);
+    } catch (e) { return null; } // .zip sans classeur
+  };
+  I.estFacturesEdf = (contenu) => !!(I.csvFacturesEdf(contenu) || I.classeurFacturesEdf(contenu, true));
+  /** Date ISO : « 2024-07-22 » tel quel, « 22/07/2024 » (CSV réenregistré par Excel) ou n° de jour d'une cellule Excel (45495) convertis. */
+  const dateIso = (v) => {
+    const s = String(v || "").trim(), m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : /^[2-7]\d{4}(\.\d+)?$/.test(s) ? isoJour(Math.floor(Number(s)) - 25569) : s.slice(0, 10);
+  };
 
   /** Lignes ';' avec champs entre guillemets (adresses « 19 BD …;BAT A;44600 … »). */
   const champs = (ligne) => {
@@ -41,23 +60,25 @@
   const PS = ["base", "hp", "hc", "hpsb", "hcsb", "hpsh", "hcsh", "pointe"];
   /** Une ligne par facture et par PDL / PCE : n° facture, date, compte, PDL, énergie (E / G), période de consommation, kWh, montants. */
   I.parseFacturesEdf = (contenu) => {
-    const csv = I.csvFacturesEdf(contenu) || new Uint8Array(contenu);
-    const lignes = U.lireTexte(csv).split(/\r?\n/);
-    const t = champs(lignes[0].replace(/^(\uFEFF|ï»¿)/, "").replace(/"/g, ""));
+    const csv = I.csvFacturesEdf(contenu), classeur = csv ? null : I.classeurFacturesEdf(contenu);
+    const lignes = classeur || U.lireTexte(csv || new Uint8Array(contenu)).split(/\r?\n/);
+    const t = classeur ? lignes[0].map(String) : champs(lignes[0].replace(/^(\uFEFF|ï»¿)/, "").replace(/"/g, ""));
     const ix = Object.fromEntries(t.map((k, i) => [k.trim().toLowerCase(), i]));
     for (const k of ["date_facture", "num_facture", "compte_de_facturation", "ref_acheminement", "date_de_debut_de_consommation", "montant_total_ttc_euros"]) if (ix[k] === undefined) throw new Error(`Colonne « ${k} » absente de l'export des factures EDF.`);
     const res = [];
     for (const brut of lignes.slice(1)) {
-      if (!brut.trim()) continue;
-      const c = champs(brut), g = (k) => (ix[k] === undefined ? "" : String(c[ix[k]] ?? "").trim());
+      if (classeur ? !String(brut[ix.num_facture] ?? "").trim() : !brut.trim()) continue;
+      const c = classeur ? brut : champs(brut), g = (k) => (ix[k] === undefined ? "" : String(c[ix[k]] ?? "").trim());
       const e = g("energie") || (g("gaz_ref_pce") ? "G" : "E");
-      res.push({ n: g("num_facture"), df: dateIso(g("date_facture")), c: g("compte_de_facturation"), r: e === "G" ? g("gaz_ref_pce") || g("ref_acheminement") : g("ref_acheminement"), e,
+      res.push({ n: g("num_facture"), df: dateIso(g("date_facture")), c: g("compte_de_facturation"), r: U.lirePdl(e === "G" ? g("gaz_ref_pce") || g("ref_acheminement") : g("ref_acheminement")), e,
         du: dateIso(g("date_de_debut_de_consommation")), au: dateIso(g("date_de_fin_de_consommation")), k: nb(e === "G" ? g("gaz_conso_facturee_kwh") : g("conso_elec_facturee_kwh")),
         ht: nb(g("total_htva_euros")), t: nb(g("montant_total_ttc_euros")), s: U.compacter(g("nom_site")), a: U.compacter(g("adresse_site")), res: dateIso(g("date_de_resiliation")),
         // contrat : puissance souscrite (kVA), puissance max atteinte (compteurs > 36 kVA seulement), segment, offre, tarif d'acheminement, compteur
         ps: Math.max(0, ...PS.map((k) => nb(g(`puissance_souscrite_${k}`)))) || "", pm: Math.max(0, ...PS.map((k) => nb(g(`puissance_max_atteinte_${k}`)))) || "",
         seg: g("segment_or"), of: g("type_offre"), fta: g("fta"), ta: g("tarif_acheminement").replace(/^[^-]*-/, ""), cpt: g("libelle_compteur") });
     }
+    // n° de compte arrondis eux aussi : plus rien ne dit à qui sont les factures (les n° de compteur, eux, se complètent grâce au compte)
+    if (res.some((x) => U.pdlAbime(x.c))) throw new Error("les n° de compte de ce fichier ont été arrondis par Excel. Reprenez le fichier téléchargé chez EDF, ou enregistrez-le dans Excel en .xlsx (pas en CSV).");
     return res;
   };
 
@@ -73,26 +94,115 @@
   };
   M.facturesEdf = () => decoder(S.db.edf_factures);
 
-  /** Import : fusion avec les factures déjà connues (un nouvel export complète l'historique), puis années civiles et rattachements par PDL. */
+  /** Après tout changement des factures : réglages repris sous les n° complétés, années reconstituées, rattachements par PDL, filtre cabinet. */
+  const apresFactures = (traduction = new Map()) => {
+    M.reprendreReglagesPdl(traduction);
+    M.anneesDepuisFactures(); // d'abord les années : les rattachements et le filtre y lisent les n° de compteur
+    const pdl = M.rattacherParPdl ? M.rattacherParPdl() : [];
+    if (S.db.edf_factures.filtre_cabinet) M.garderFacturesCabinet(false);
+    return { pdl, annees: M.anneesDepuisFactures() };
+  };
+  /** Import : fusion avec les factures déjà connues (un nouvel export complète l'historique), n° de compteur arrondis par Excel complétés,
+      puis années civiles et rattachements par PDL. */
   I.importerFacturesEdf = (nom, contenu, aujourdhui = U.aujourdhui()) => {
     const nouvelles = I.parseFacturesEdf(contenu);
     if (!nouvelles.length) throw new Error(`${nom} : aucune facture lue.`);
-    const cle = (x) => `${x.n}|${x.r}|${x.du}|${x.au}|${x.c}`;
-    const avantImport = S.db.edf_factures;
-    const toutes = new Map(M.facturesEdf().map((x) => [cle(x), x]));
-    const avant = toutes.size;
-    for (const x of nouvelles) toutes.set(cle(x), x);
+    const avant = S.db.edf_factures;
+    let base = M.facturesEdf();
+    for (const x of M.pdlSaisisDementis(nouvelles)) base = M.lignesSansPdlSaisi(base, x.compte, x.saisi); // n° mal saisi : l'export donne le bon
+    const { lignes, neuves, traduction } = M.reunirFacturesEdf(base, nouvelles);
+    S.db.edf_factures = { fichier: String(nom).split(/[\\/]/).pop(), importe_le: aujourdhui, source: avant && avant.source, filtre_cabinet: !!(avant && avant.filtre_cabinet),
+      ...(avant && avant.correction ? { correction: avant.correction } : {}), ...encoder(lignes) };
+    const { pdl, annees } = apresFactures(traduction);
+    const nb = S.db.edf_factures.filtre_cabinet ? neuves.filter(duCabinet()).length : neuves.length;
     // date d'import : seulement si l'export apporte de nouvelles factures (relire le même fichier ne fait pas disparaître le rappel trimestriel)
-    const importeLe = toutes.size > avant || !avantImport ? aujourdhui : avantImport.importe_le;
-    S.db.edf_factures = { fichier: String(nom).split(/[\\/]/).pop(), importe_le: importeLe, source: avantImport && avantImport.source, ...encoder([...toutes.values()]) };
-    const filtre = S.db.edf_factures.filtre_cabinet = !!(avantImport && avantImport.filtre_cabinet);
-    const pdl = M.rattacherParPdl ? M.rattacherParPdl() : [];
-    if (filtre) M.garderFacturesCabinet(false);
-    const annees = M.anneesDepuisFactures();
-    const r = { factures: nouvelles.length, nouvelles: toutes.size - avant, annees, pdl_rattaches: pdl.length, ...M.etendueFactures() };
-    S.journal("Factures EDF", nom, `${r.factures} ligne(s), ${r.nouvelles} nouvelle(s) · factures du ${U.jjmmaaaa(r.du)} au ${U.jjmmaaaa(r.au)}`);
+    if (!nb && avant) S.db.edf_factures.importe_le = avant.importe_le;
+    const r = { factures: nouvelles.length, nouvelles: nb, annees, pdl_rattaches: pdl.length, ...M.etendueFactures(), arrondis: null };
+    if (traduction.size) { // export passé par Excel : n° de compteur des copros retrouvés grâce au compte, et ceux qui restent à compléter
+      const suivis = new Set(S.db.edf_comptes.filter((k) => (S.copro(k.copro) || {}).actif).map((k) => sansZeros(k.compte)));
+      const l = [...traduction].filter(([cle]) => suivis.has(cle.split("|")[0])), restants = l.filter(([, v]) => U.pdlAbime(v)).length;
+      if (nouvelles.some((x) => U.pdlAbime(x.r))) r.arrondis = { retrouves: l.length - restants, a_completer: restants };
+    }
+    S.journal("Factures EDF", nom, `${r.factures} ligne(s), ${r.nouvelles} nouvelle(s) · factures du ${U.jjmmaaaa(r.du)} au ${U.jjmmaaaa(r.au)}${M.phraseArrondis(r.arrondis)}`);
     return r;
   };
+  const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+  /** Suite du compte rendu d'import quand Excel a arrondi les n° de compteur : « · n° de compteur arrondis par Excel : 45 retrouvés, 2 à compléter ». */
+  M.phraseArrondis = (x) => (x && x.retrouves + x.a_completer ? ` · n° de compteur arrondis par Excel : ${pluriel(x.retrouves, "retrouvé")}${x.a_completer ? `, ${x.a_completer} à compléter dans Compteurs EDF` : ""}` : "");
+
+  /** Comptes rattachés par un n° arrondi (« même PDL 3,00012E+13 »), donc souvent à un autre immeuble. Gardés si leur n° complet, le contrat ICS
+      ou l'utilisateur (« garder ») le confirme ; détachés sinon, sans les exclure des rattachements à venir. Renvoie les comptes détachés. */
+  const detacherATort = () => {
+    const parArrondi = (k) => { const m = String(k.origine || "").match(/^(même PDL|ajout manuel du PDL) (\S+)/); return m && U.pdlAbime(m[2]) ? m[1] : ""; };
+    const suspects = S.db.edf_comptes.filter(parArrondi);
+    if (!suspects.length) return [];
+    const ics = new Map(((S.db.contrats_ics || {}).liste || []).map((x) => [sansZeros(x.contrat), x.copro])), index = M.indexPdl();
+    const memeAjout = (k) => suspects.filter((y) => y.copro === k.copro && parArrondi(y) === parArrondi(k) && y.origine === k.origine).length;
+    const sur = (k) => k.garde || (k.pdl_saisis || []).length || ics.get(sansZeros(k.compte)) === k.copro || (parArrondi(k) !== "même PDL" && memeAjout(k) === 1); // un seul compte ajouté à la main : choisi
+    const gardes = suspects.filter(sur), doute = suspects.filter((k) => !sur(k));
+    S.db.edf_comptes = S.db.edf_comptes.filter((k) => !doute.includes(k));
+    const retrouves = new Map(M.rattacherParPdl().map((x) => [sansZeros(x.compte), x])); // par leur n° complet cette fois
+    const detaches = [];
+    for (const k of doute) {
+      const z = sansZeros(k.compte), x = retrouves.get(z);
+      if (x && x.copro === k.copro) { const i = S.db.edf_comptes.findIndex((y) => sansZeros(y.compte) === z), neuf = S.db.edf_comptes[i]; S.db.edf_comptes[i] = { ...k, origine: neuf.origine }; continue; } // même copro : ses réglages sont gardés
+      const e = [...(index.parCompte.get(z) || [])].map((r) => index.get(r)).find((y) => y.site) || {};
+      detaches.push({ compte: k.compte, copro: k.copro, site: e.site || "", adresse: e.adresse || "", vers: x ? x.copro : "" }); // vers : son n° complet est à une autre copro, il y est rattaché
+    }
+    for (const k of gardes) k.origine = `${parArrondi(k) === "même PDL" ? "contrat confirmé" : "ajout manuel"}`;
+    return detaches;
+  };
+  /** Base enregistrée avec des n° arrondis (version 1.489 et avant) : n° complétés, factures en double retirées, comptes rattachés à tort détachés.
+      Appelé à chaque chargement de la base (S.normaliser), sans effet une fois la base réparée. Renvoie le bilan, gardé dans edf_factures.correction. */
+  M.reparerFacturesEdf = (aujourdhui = U.aujourdhui()) => {
+    const f = S.db.edf_factures, iR = COLS.indexOf("r");
+    if (!f || !(f.lignes || []).some((v) => U.pdlAbime(v[iR]) && !String(v[iR]).includes("@"))) return null;
+    for (const l of [...Object.values(S.db.edf_conso || {}), ...Object.values(S.db.edf_periodes || {}).map((p) => p.lignes)]) for (const x of l || []) if (/^\d{12,13}$/.test(x.rae)) x.rae = U.lirePdl(x.rae); // zéro de tête perdu
+    const base = M.facturesEdf(), { lignes, traduction } = M.reunirFacturesEdf(base);
+    Object.assign(f, encoder(lignes));
+    M.anneesDepuisFactures();
+    const detaches = detacherATort(); // avant les réglages : ceux de la copro vont à ses seuls compteurs
+    const { att } = pdlCabinet(), nosFactures = (l) => l.filter((x) => att.has(sansZeros(x.c))).length, doublons = nosFactures(base) - nosFactures(lignes); // celles des copros, pas des autres agences
+    apresFactures(traduction);
+    if (S.db.contrats_ics && S.db.contrats_ics.rapport && S.db.contrats_ics.rapport.pdl_rattaches) S.db.contrats_ics.rapport.pdl_rattaches = S.db.contrats_ics.rapport.pdl_rattaches.filter((x) => !U.pdlAbime(x.pdl));
+    // attestations OPERAT produites depuis l'import en cause, sur une année calculée d'après les factures : à refaire
+    const attestations = Object.entries(S.db.operat || {}).flatMap(([copro, o]) => Object.entries(o.generations || {})
+      .filter(([a, g]) => (S.db.edf_agreges || {})[a] === "factures EDF" && f.importe_le && (g.le || "") >= f.importe_le).map(([a]) => ({ copro, annee: Number(a) })));
+    if (M.pdlACompleter().length) f.source = ""; // l'export du dossier est relu à la prochaine actualisation : nom des sites des compteurs à compléter
+    f.correction = { le: aujourdhui, doublons, detaches, attestations, vue: false }; // vue : bilan masqué par l'utilisateur
+    S.journal("Factures EDF", f.fichier || "", M.phraseCorrectionEdf(f.correction));
+    return f.correction;
+  };
+  /** Bilan de la réparation en une phrase (message à l'ouverture, journal). */
+  M.phraseCorrectionEdf = (x) => `N° de compteur EDF arrondis par Excel : ${x.doublons ? `${pluriel(x.doublons, "facture")} compté${x.doublons > 1 ? "es" : "e"} deux fois, corrigé` : "n° complétés"}${
+    x.detaches.length ? ` · ${pluriel(x.detaches.length, "compte")} d'un autre immeuble détaché${x.detaches.length > 1 ? "s" : ""}` : ""}${
+    x.attestations.length ? ` · attestations OPERAT à refaire : ${x.attestations.map((y) => `${y.copro} (${y.annee})`).join(", ")}` : ""}`;
+
+  /** Compteurs au n° incomplet des copros actives, ou d'une seule copro : [{rae, compte, copro, site, debut}]. */
+  M.pdlACompleter = (numero = "") => {
+    if (!S.db.edf_factures) return [];
+    const index = M.indexPdl();
+    return S.db.edf_comptes.filter((k) => (numero ? k.copro === numero : (S.copro(k.copro) || {}).actif)).flatMap((k) => [...(index.parCompte.get(sansZeros(k.compte)) || [])]
+      .filter(U.pdlAbime).map((rae) => ({ rae, compte: k.compte, copro: k.copro, site: index.get(rae).site, debut: M.debutPdl(rae) }))).sort((a, b) => a.copro.localeCompare(b.copro) || a.compte.localeCompare(b.compte));
+  };
+  const rangerSaisie = (lignes, message) => {
+    const r = M.reunirFacturesEdf(lignes);
+    Object.assign(S.db.edf_factures, encoder(r.lignes));
+    apresFactures(r.traduction);
+    S.journal("Compteurs EDF", "", message);
+    S.sauver();
+  };
+  /** Complète à la main le n° d'un compteur (lu sur une facture EDF) : ses factures, ses années et ses réglages passent sous ce n°. */
+  M.completerPdl = (ancien, saisi) => {
+    const bon = M.verifierPdlSaisi(ancien, saisi), z = String(ancien).split("@")[1], k = S.db.edf_comptes.find((x) => sansZeros(x.compte) === z);
+    if (!k) throw new Error("Ce compteur n'est rattaché à aucune copro.");
+    k.pdl_saisis = [...new Set([...(k.pdl_saisis || []), bon])];
+    rangerSaisie(M.facturesEdf(), `n° de compteur ${bon} saisi pour le compte ${k.compte}`);
+    return bon;
+  };
+  /** Le n° d'un compteur a été saisi à la main sur ce compte (il peut être corrigé). */
+  M.pdlSaisi = (compte, rae) => S.db.edf_comptes.some((k) => sansZeros(k.compte) === sansZeros(compte) && (k.pdl_saisis || []).includes(rae));
+  M.annulerPdlSaisi = (compte, rae) => rangerSaisie(M.lignesSansPdlSaisi(M.facturesEdf(), compte, rae), `n° de compteur ${rae} retiré du compte ${compte}`);
 
   /** PDL du cabinet : PDL des comptes rattachés aux copros actives (toutes factures et synthèses) et de leurs contrats ICS. */
   const pdlCabinet = () => {
@@ -103,18 +213,19 @@
     for (const l of [...Object.values(S.db.edf_conso).flat(), ...M.facturesEdf().map((x) => ({ compte_facturation: x.c, rae: x.r }))]) if (att.has(sansZeros(l.compte_facturation))) res.add(l.rae);
     return { att, pdl: res };
   };
+  /** Une facture concerne-t-elle les copros du cabinet (compte rattaché, ou PDL d'un compte rattaché) ? */
+  const duCabinet = () => { const { att, pdl } = pdlCabinet(); return (x) => att.has(sansZeros(x.c)) || pdl.has(x.r); };
   /** Ne garde que les factures des PDL / comptes rattachés aux copros du cabinet (les autres agences sont retirées de la base, pas du fichier).
       actif = true : le filtre s'applique aussi aux exports importés ensuite. Renvoie {avant, apres}. */
   M.garderFacturesCabinet = (actif = true) => {
     const f = S.db.edf_factures;
     if (!f) return { avant: 0, apres: 0 };
-    const { att, pdl } = pdlCabinet();
-    const toutes = M.facturesEdf(), gardees = toutes.filter((x) => att.has(sansZeros(x.c)) || pdl.has(x.r));
+    const toutes = M.facturesEdf(), gardees = toutes.filter(duCabinet());
     Object.assign(f, encoder(gardees), { filtre_cabinet: actif || f.filtre_cabinet });
     if (actif) { M.anneesDepuisFactures(); S.journal("Factures EDF", f.fichier, `${toutes.length - gardees.length} ligne(s) hors cabinet retirée(s)`); }
     return { avant: toutes.length, apres: gardees.length };
   };
-  M.lignesFacturesHorsCabinet = () => { const { att, pdl } = pdlCabinet(); return M.facturesEdf().filter((x) => !att.has(sansZeros(x.c)) && !pdl.has(x.r)).length; };
+  M.lignesFacturesHorsCabinet = () => { const garde = duCabinet(); return M.facturesEdf().filter((x) => !garde(x)).length; };
 
   let cache = null; // index des factures d'électricité par compte (recalculé quand les factures changent)
   const facturesElec = () => {
@@ -155,7 +266,7 @@
     const res = [];
     for (let a = new Date(c.d0 * 864e5).getUTCFullYear(); a <= new Date((c.f0 - 1) * 864e5).getUTCFullYear(); a++) {
       const d0 = jour(`${a}-01-01`), f0 = jour(`${a}-12-31`) + 1;
-      if (c.d0 > d0 + 31 || c.f0 < f0 - 31) continue; // année incomplète dans l'export
+      if ((c.d0 > d0 + 31 || c.f0 < f0 - 31) && S.db.edf_agreges[a] !== "factures EDF") continue; // année incomplète dans l'export (une année déjà reconstituée est tenue à jour)
       if (S.db.edf_conso[a] && S.db.edf_agreges[a] !== "factures EDF") continue;
       const groupes = {};
       for (const x of c.lignes) if (x.j >= d0 && x.j < f0) (groupes[`${sansZeros(x.c)}|${x.r}`] = groupes[`${sansZeros(x.c)}|${x.r}`] || []).push(x);
@@ -336,11 +447,11 @@
     for (const [z, x] of e.comptes) {
       const k = S.db.edf_comptes.find((y) => sansZeros(y.compte) === z);
       exclus.delete(z);
-      if (!k) { S.db.edf_comptes.push({ id: S.nouvelId(), compte: x.compte, copro: numero, reference: e.site, energie: "Électricité", fournisseur: "EDF", origine: `ajout manuel du PDL ${rae}` }); res.ajoutes.push(x.compte); }
+      if (!k) { S.db.edf_comptes.push({ id: S.nouvelId(), compte: x.compte, copro: numero, reference: e.site, energie: "Électricité", fournisseur: "EDF", origine: U.pdlAbime(rae) ? "ajout manuel" : `ajout manuel du PDL ${rae}` }); res.ajoutes.push(x.compte); }
       else if (k.copro !== numero) { if (deplacer) { res.deplaces.push({ compte: k.compte, de: k.copro }); k.copro = numero; } else res.conflits.push({ compte: k.compte, copro: k.copro }); }
     }
     S.db.edf_exclus = [...exclus];
-    S.journal("Compteurs EDF", "", `PDL ${rae} → ${numero} : ${res.ajoutes.length} compte(s) ajouté(s)${res.deplaces.length ? `, ${res.deplaces.length} déplacé(s)` : ""}`);
+    S.journal("Compteurs EDF", "", `${M.nomPdl(rae)} → ${numero} : ${res.ajoutes.length} compte(s) ajouté(s)${res.deplaces.length ? `, ${res.deplaces.length} déplacé(s)` : ""}`);
     S.sauver();
     return res;
   };

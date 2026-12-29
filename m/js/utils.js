@@ -25,6 +25,21 @@
     return s;
   };
 
+  /** N° sans ses zéros de tête, pour reconnaître le même compte écrit « 0310000001 » ou « 310000001 » (zéro perdu par Excel ou l'export ICS). */
+  U.sansZeros = (x) => String(x || "").trim().replace(/^0+/, "");
+  /** N° de compteur EDF arrondi par Excel : « 3,00012E+13 », ou provisoire « 3.00012E+13@310000001 » (voir pdl-edf.js). */
+  U.pdlAbime = (r) => /^\d(?:[.,]\d+)?E\+?1\d(?:@|$)/i.test(String(r || ""));
+  /** N° de compteur EDF lu dans un fichier (PDL, RAE ou PCE, 14 chiffres) : complet si tous ses chiffres y sont (zéros de tête rendus),
+      sinon l'arrondi d'Excel sous une seule écriture (« 3.00012E+13 »). Le reste (n° de test, PCE en GI…) est rendu tel quel. */
+  U.lirePdl = (v) => {
+    const s = U.texteCompte(v), c = s.replace(/[\s\u00a0\u202f]/g, "");
+    if (/^\d{12,14}$/.test(c)) return c.padStart(14, "0");
+    const m = c.match(/^(\d)(?:[.,](\d+))?E\+?(1\d)$/i);
+    if (!m) return s;
+    const dec = m[2] || "", e = Number(m[3]);
+    return dec.length >= e ? String(Math.round(Number(`${m[1]}.${dec}E${e}`))).padStart(14, "0") : `${m[1]}${dec ? `.${dec}` : ""}E+${e}`;
+  };
+
   // ------------------------------------------------------------------ nombres
   U.nombreFr = (v) => {
     if (v === null || v === undefined) return null;

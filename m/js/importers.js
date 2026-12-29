@@ -377,7 +377,7 @@
       }
       if (!row[0] && !row[2]) continue;
       res.push({
-        rae: U.texteCompte(row[0]), segment: row[1] || "", compte_facturation: U.texteCompte(row[2]),
+        rae: U.lirePdl(row[0]), segment: row[1] || "", compte_facturation: U.texteCompte(row[2]),
         compte_commercial: U.texteCompte(row[3]), nom_site: U.compacter(row[4]), adresse: U.compacter(row[5]),
         conso_kwh: U.nombreFr(row[9]), total_htva: U.nombreFr(row[24]), total_tva: U.nombreFr(row[25]), total_ttc: U.nombreFr(row[26]),
       });
@@ -599,7 +599,7 @@
     portefeuille_comptable: "Portefeuille comptables (COMPTABLES.csv)",
     portefeuille_gestionnaire: "Portefeuille gestionnaires (GESTIONNAIRES.csv)",
     edf: "Consommations EDF (EDF 2025.xlsx)",
-    factures_edf: "Export des factures EDF (.csv)",
+    factures_edf: "Export des factures EDF (.csv, .zip, .xlsx)",
     contrats_ics: "Contrats d'énergie ICS (CONTRATS_ICS.csv)",
     cic: "Impayés CIC (.txt)",
     incidents_cic: "Incidents de paiement CIC (.xlsx)",
@@ -609,7 +609,7 @@
 
   I.detecterType = (nom, contenu) => {
     const n = U.normaliser(nom.split(/[\\/]/).pop());
-    if (n.endsWith(".ZIP") && I.estFacturesEdf && I.estFacturesEdf(contenu)) return "factures_edf";
+    if (/\.(ZIP|XLSX)$/.test(n) && I.estFacturesEdf && I.estFacturesEdf(contenu)) return "factures_edf";
     if (n.endsWith(".XLSX") && I.estIncidentsCic(contenu)) return "incidents_cic";
     if (n.endsWith(".XLSX")) return "edf";
     if (n.endsWith(".TXT")) return "cic";
@@ -649,7 +649,7 @@
       case "cic": { const [t, n] = I.importerCic(nom, contenu); return `${t} impayé(s) lu(s), ${n} nouveau(x)`; }
       case "classeur": return K.M.importerClasseur(contenu).join(" ; ");
       case "balance": { const r = I.importerBalance(nom, contenu); return `balance : ${r.copros.join(", ") || "aucune copro reconnue"}${r.inconnues.length ? ` (non reconnues : ${r.inconnues.join(", ")})` : ""}`; }
-      case "factures_edf": { const r = I.importerFacturesEdf(nom, contenu); return `${r.factures} ligne(s) de facture (${r.nouvelles} nouvelle(s)), factures du ${U.jjmmaaaa(r.du)} au ${U.jjmmaaaa(r.au)}${r.pdl_rattaches ? `, ${r.pdl_rattaches} compte(s) rattaché(s) par le PDL` : ""}`; }
+      case "factures_edf": { const r = I.importerFacturesEdf(nom, contenu); return `${r.factures} ligne(s) de facture (${r.nouvelles} nouvelle(s)), factures du ${U.jjmmaaaa(r.du)} au ${U.jjmmaaaa(r.au)}${r.pdl_rattaches ? `, ${r.pdl_rattaches} compte(s) rattaché(s) par le PDL` : ""}${K.M.phraseArrondis(r.arrondis)}`; }
       case "contrats_ics": { const r = I.importerContratsIcs(nom, contenu); return `${r.contrats} contrat(s) : ${r.confirmes} rattachement(s) confirmé(s), ${r.ajoutes.length} ajouté(s), ${r.conflits.length} conflit(s), ${r.introuvables.length} compte(s) absent(s) de l'export`; }
       case "feuille_presence": { const r = I.importerFeuillePresence(nom, contenu); return `copro ${r.copro} : ${r.coproprietaires} copropriétaire(s), ${r.lots} lot(s), clés ${r.codes.join(", ")}${r.ecarts.length ? ` — somme des lots ≠ total pour ${r.ecarts.join(", ")}` : ""}`; }
       case "liste_lots": { const r = I.importerListeLots(nom, contenu); return `copro ${r.copro} : ${r.lots} lot(s)`; }
@@ -723,17 +723,19 @@
     // feuilles de présence et listes des lots : une par copro, relues si le fichier a changé
     rapport.push(...(await I.lireDocumentsLots(base)));
     d = await S.sousDossier(ressources, "CONSOS EDF");
-    if (d) for (const f of await S.fichiers(d, (x) => /\.(csv|zip)$/i.test(x))) { // export des factures EDF (source principale), CSV ou .zip d'EDF
+    const classeursFactures = new Set();
+    if (d) for (const f of await S.fichiers(d, (x) => /\.(csv|zip|xlsx)$/i.test(x) && !x.startsWith("~$"))) { // export des factures EDF (source principale) : CSV ou .zip d'EDF, ou classeur Excel
       const fi = f.getFile ? await f.getFile() : null;
       const empreinte = fi ? `${f.name}|${fi.size}|${fi.lastModified}` : "";
-      if (empreinte && (S.db.edf_factures || {}).source === empreinte) continue; // fichier déjà lu, inchangé
+      if (empreinte && (S.db.edf_factures || {}).source === empreinte) { classeursFactures.add(f.name); continue; } // fichier déjà lu, inchangé
       const contenu = await lire(f);
       if (!I.estFacturesEdf || !I.estFacturesEdf(contenu)) { if (/\.csv$/i.test(f.name)) rapport.push(`CONSOS EDF : ${f.name} non reconnu (l'en-tête doit commencer par « date_facture;num_facture;compte_de_facturation »)`); continue; }
+      classeursFactures.add(f.name);
       const r = I.importerFacturesEdf(f.name, contenu);
       if (empreinte) S.db.edf_factures.source = empreinte;
-      rapport.push(`${f.name} : ${r.factures} ligne(s) de facture, factures du ${U.jjmmaaaa(r.du)} au ${U.jjmmaaaa(r.au)}`);
+      rapport.push(`${f.name} : ${r.factures} ligne(s) de facture, factures du ${U.jjmmaaaa(r.du)} au ${U.jjmmaaaa(r.au)}${K.M.phraseArrondis(r.arrondis)}`);
     }
-    if (d) for (const f of await S.fichiers(d, (x) => /\.xlsx$/i.test(x) && !x.startsWith("~$"))) {
+    if (d) for (const f of await S.fichiers(d, (x) => /\.xlsx$/i.test(x) && !x.startsWith("~$") && !classeursFactures.has(x))) { // synthèses EDF
       const n = I.importerEdf(f.name, await lire(f));
       S.journal("Consos EDF", f.name, `${n} point(s) de livraison`);
       rapport.push(`${f.name} : ${n} point(s) de livraison`);

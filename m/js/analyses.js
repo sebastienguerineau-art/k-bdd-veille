@@ -367,12 +367,14 @@
     return false;
   };
   M.OBJECTIF_DECRET_2030 = -0.4;
+  /** Comptes de facturation EDF de la copro, sans zéro de tête : l'export EDF écrit « 0310000001 », les contrats ICS « 310000001 ». */
+  const comptesEdf = (c) => new Set(S.db.edf_comptes.filter((k) => k.copro === c.numero).map((k) => U.sansZeros(k.compte)));
   M.energieCopro = (c) => {
-    const comptes = new Set(S.db.edf_comptes.filter((k) => k.copro === c.numero).map((k) => k.compte));
+    const comptes = comptesEdf(c);
     const annees = [];
     for (const [a, lignes] of Object.entries(S.db.edf_conso)) {
       let kwh = 0, ttc = 0, n = 0;
-      for (const l of lignes) if (comptes.has(l.compte_facturation)) { kwh += v(l.conso_kwh); ttc += v(l.total_ttc); n++; }
+      for (const l of lignes) if (comptes.has(U.sansZeros(l.compte_facturation))) { kwh += v(l.conso_kwh); ttc += v(l.total_ttc); n++; }
       if (n) annees.push({ annee: Number(a), kwh, ttc, prix: kwh ? ttc / kwh : null });
     }
     annees.sort((a, b) => a.annee - b.annee);
@@ -450,8 +452,8 @@
   };
   M.consosAnnee = (c, annee) => {
     annee = Number(annee);
-    const comptes = new Set(S.db.edf_comptes.filter((k) => k.copro === c.numero).map((k) => k.compte));
-    const pdlTous = (S.db.edf_conso[annee] || []).filter((l) => comptes.has(l.compte_facturation));
+    const comptes = comptesEdf(c);
+    const pdlTous = (S.db.edf_conso[annee] || []).filter((l) => comptes.has(U.sansZeros(l.compte_facturation)));
     const parCle = {};
     const ded = M.deductionsPdl ? M.deductionsPdl(c.numero) : {};
     for (const l of pdlTous) { const cle = M.clePdl ? M.clePdl(c.numero, l, ded).cle : M.cleCompte(c.numero, l.compte_facturation); (parCle[cle] = parCle[cle] || []).push(l); }
@@ -649,12 +651,13 @@
     if (!comptes.length) res.push("Aucun compte EDF rattaché à la copro.");
     if (conso.edf_importe && comptes.length) {
       const pdl = conso.pdl;
-      const avec = new Set(pdl.map((l) => l.compte_facturation));
-      const sans = comptes.filter((k) => !avec.has(k.compte));
+      const avec = new Set(pdl.map((l) => U.sansZeros(l.compte_facturation)));
+      const sans = comptes.filter((k) => !avec.has(U.sansZeros(k.compte)));
       if (sans.length) res.push(`${sans.length} compte(s) EDF sans consommation en ${annee} : ${sans.map((k) => k.compte).join(", ")}.`);
       for (const l of pdl) {
         const prix = l.conso_kwh ? v(l.total_ttc) / v(l.conso_kwh) : null;
-        if (prix !== null && (prix > 1 || prix < 0.05)) res.push(`PDL ${l.rae} : prix apparent de ${U.nombre(prix, 2)} €/kWh (${U.nombre(l.conso_kwh, 0)} kWh pour ${U.euro(l.total_ttc)}), consommation à vérifier.`);
+        if (prix !== null && (prix > 1 || prix < 0.05)) res.push(`${M.nomPdl ? M.nomPdl(l.rae) : `PDL ${l.rae}`} : prix apparent de ${U.nombre(prix, 2)} €/kWh (${U.nombre(l.conso_kwh, 0)} kWh pour ${U.euro(l.total_ttc)}), consommation à vérifier.`);
+        if (U.pdlAbime(l.rae)) res.push(`Compte ${l.compte_facturation} : n° de compteur à compléter (arrondi par Excel dans l'export EDF), il figure sur les attestations.`);
       }
     }
     if (!conso.edf_importe) res.push(`Synthèse EDF ${annee} non importée.`);

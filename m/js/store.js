@@ -209,6 +209,7 @@
     S.db.bilan = Object.assign({ balances: {}, historique: {}, justifs: {}, journal: [] }, S.db.bilan);
     if (!S.db.operat) S.db.operat = {};
     S.db.veille = Object.assign({ suivi: {}, manuels: [], mots_cles: "" }, S.db.veille);
+    if (K.M && K.M.reparerFacturesEdf && K.M.reparerFacturesEdf()) S.aEnregistrer = true; // n° de compteur arrondis par Excel dans les factures EDF
   };
 
   S.exporterJson = () => JSON.stringify(S.db);

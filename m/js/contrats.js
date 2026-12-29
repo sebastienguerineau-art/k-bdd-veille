@@ -3,7 +3,7 @@
 (function (K) {
   "use strict";
   const U = K.U, S = K.S, I = K.I, M = K.M;
-  const sansZeros = (x) => String(x || "").trim().replace(/^0+/, "");
+  const sansZeros = U.sansZeros;
 
   /** Énergie d'un contrat d'après son objet / libellé (les comptes de charge ne sont pas toujours les bons), puis son compte de charge. */
   M.energieContrat = (texte, compte = "") => {
@@ -82,11 +82,12 @@
 
   /** Rattachement PDL → contrat → comptes de facturation : un PDL peut passer par plusieurs comptes au fil des renégociations.
       PDL connus d'une copro = PDL de ses contrats ICS + PDL des synthèses EDF sur ses comptes rattachés ; tout compte de facturation
-      d'une synthèse EDF (toutes périodes) qui porte un de ces PDL et n'est rattaché nulle part est rattaché à la copro. */
+      d'une synthèse EDF (toutes périodes) qui porte un de ces PDL et n'est rattaché nulle part est rattaché à la copro.
+      Un n° arrondi par Excel ne rattache rien : des dizaines d'immeubles ont le même (pdl-edf.js). */
   M.rattacherParPdl = () => {
     const lignes = [...Object.values(S.db.edf_conso), ...Object.values(S.db.edf_periodes || {}).map((x) => x.lignes), M.lignesFacturesPdl ? M.lignesFacturesPdl() : []].flat();
     const copro = {}, ambigu = new Set();
-    const connaitre = (rae, num, source) => { if (!rae) return; if (copro[rae] && copro[rae].num !== num) ambigu.add(rae); else copro[rae] = copro[rae] || { num, source }; };
+    const connaitre = (rae, num, source) => { if (!rae || U.pdlAbime(rae)) return; if (copro[rae] && copro[rae].num !== num) ambigu.add(rae); else copro[rae] = copro[rae] || { num, source }; };
     for (const x of (S.db.contrats_ics || {}).liste || []) if (x.pdl && x.copro && x.energie === "Électricité" && (S.copro(x.copro) || {}).actif) connaitre(x.pdl, x.copro, x);
     const attache = new Map(S.db.edf_comptes.map((k) => [sansZeros(k.compte), k]));
     const exclus = M.comptesExclus();

@@ -218,7 +218,7 @@
         const ans = Object.keys(p.annees || {}).sort().slice(-2).reverse();
         const ct = M.contratPdl ? M.contratPdl(p.rae) : null;
         const puissance = ct && ct.ps ? `${U.nombre(ct.ps, 0)} kVA${ct.pm ? ` · max ${U.nombre(ct.pm, 0)} kVA (${U.nombre(ct.taux * 100, 0)} %)` : ""}` : "";
-        return `<li><span class="m-txt"><b>${h(p.site || "Point de livraison")}</b><small>PDL ${h(p.rae)} · clé ${h(p.cle || "à choisir")}</small>
+        return `<li><span class="m-txt"><b>${h(p.site || "Point de livraison")}</b><small>PDL ${h(U.pdlAbime(p.rae) ? "à compléter sur le PC" : p.rae)} · clé ${h(p.cle || "à choisir")}</small>
           ${ans.map((a) => `<small>${a} : ${kwh(p.annees[a].kwh)} · ${U.euro(p.annees[a].ttc)}</small>`).join("")}${puissance ? `<small>Puissance : ${puissance}</small>` : ""}</span></li>`;
       }).join("");
       let ctl = null;
