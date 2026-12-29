@@ -83,13 +83,30 @@
   };
 
   // stockage compact (sauvegarde OneDrive) : une ligne = tableau, nom de site et adresse une fois par PDL
-  // sites : [nom, adresse, segment, offre, code FTA, tarif d'acheminement, compteur] de la dernière facture du PDL
+  // sites : [nom, adresse, segment, offre, code FTA, tarif d'acheminement, compteur] de la dernière facture du PDL (nom et adresse : voir sitesRetenus)
   const COLS = ["n", "df", "c", "r", "e", "du", "au", "k", "ht", "t", "res", "ps", "pm"];
   const SITE = ["s", "a", "seg", "of", "fta", "ta", "cpt"];
   const decoder = (f) => (f && f.lignes ? f.lignes.map((v) => { const x = Object.fromEntries(COLS.map((k, i) => [k, v[i] ?? ""])); const st = (f.sites || {})[x.r] || []; return { ...x, ...Object.fromEntries(SITE.map((k, i) => [k, st[i] || ""])) }; }) : []);
-  const encoder = (lignes) => {
-    const sites = {}, dates = {};
-    for (const x of lignes) if (!dates[x.r] || x.df >= dates[x.r]) { dates[x.r] = x.df; sites[x.r] = SITE.map((k) => x[k] || ""); }
+  const codePostal = (a) => (String(a || "").match(/\b\d{5}\b/g) || [""]).pop();
+  /** Nom et adresse du site de chaque compteur : ceux de sa dernière facture, sauf l'adresse du payeur. EDF écrit parfois sur la facture le nom et l'adresse
+      du cabinet à la place de ceux de l'immeuble (décembre 2026 : des compteurs de plusieurs villes « déménagés » à la même adresse). Un compteur ne change pas de
+      commune : un site pris par au moins deux compteurs connus sous un autre code postal n'est gardé que s'il porte le plus de factures du compteur. */
+  const sitesRetenus = (lignes) => {
+    const parPdl = new Map(), venus = new Map();
+    for (const x of lignes) {
+      if (!x.s && !x.a) continue;
+      const cle = `${x.s}|${x.a}`, l = parPdl.get(x.r) || new Map(), y = l.get(cle) || { cle, s: x.s, a: x.a, cp: codePostal(x.a), n: 0, df: "" };
+      y.n++; if (x.df > y.df) y.df = x.df;
+      l.set(cle, y); parPdl.set(x.r, l);
+    }
+    for (const [r, l] of parPdl) if (l.size > 1) for (const y of l.values()) if ([...l.values()].some((o) => o.cp !== y.cp)) venus.set(y.cle, (venus.get(y.cle) || new Set()).add(r));
+    const partage = (y) => ((venus.get(y.cle) || { size: 0 }).size >= 2 ? 1 : 0);
+    return new Map([...parPdl].map(([r, l]) => [r, [...l.values()].sort((x, y) => partage(x) - partage(y) || (partage(x) ? y.n - x.n : 0) || y.df.localeCompare(x.df))[0]]));
+  };
+  /** Lignes et sites à ranger dans la base. toutes : lignes où chercher le site (à l'import, celles de la base avant fusion : elles gardent l'adresse de l'immeuble). */
+  const encoder = (lignes, toutes = lignes) => {
+    const sites = {}, dates = {}, retenus = sitesRetenus(toutes);
+    for (const x of lignes) if (!dates[x.r] || x.df >= dates[x.r]) { dates[x.r] = x.df; const y = retenus.get(x.r) || x; sites[x.r] = SITE.map((k) => (k === "s" || k === "a" ? y : x)[k] || ""); }
     return { lignes: lignes.map((x) => COLS.map((k) => x[k] ?? "")), sites };
   };
   M.facturesEdf = () => decoder(S.db.edf_factures);
@@ -112,7 +129,7 @@
     for (const x of M.pdlSaisisDementis(nouvelles)) base = M.lignesSansPdlSaisi(base, x.compte, x.saisi); // n° mal saisi : l'export donne le bon
     const { lignes, neuves, traduction } = M.reunirFacturesEdf(base, nouvelles);
     S.db.edf_factures = { fichier: String(nom).split(/[\\/]/).pop(), importe_le: aujourdhui, source: avant && avant.source, filtre_cabinet: !!(avant && avant.filtre_cabinet),
-      ...(avant && avant.correction ? { correction: avant.correction } : {}), ...encoder(lignes) };
+      ...(avant && avant.correction ? { correction: avant.correction } : {}), ...encoder(lignes, [...base, ...nouvelles]) };
     const { pdl, annees } = apresFactures(traduction);
     const nb = S.db.edf_factures.filtre_cabinet ? neuves.filter(duCabinet()).length : neuves.length;
     // date d'import : seulement si l'export apporte de nouvelles factures (relire le même fichier ne fait pas disparaître le rappel trimestriel)

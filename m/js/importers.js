@@ -231,13 +231,13 @@
     const lignes = U.lireCsv(contenu), ent = (lignes[0] || []).map((x) => U.normaliser(x));
     const col = (n) => ent.indexOf(n), cp = ent.findIndex((x) => x.startsWith("COPROPRIETAIRE"));
     if (col("NO") !== 0 || col("TYPE") < 0) throw new Error("Liste des lots non reconnue : colonnes No ; Type ; Prin ; Ba ; Et ; Es ; Porte ; Noplan attendues.");
-    const v = (l, i) => (i < 0 ? "" : U.compacter(l[i] || ""));
+    const v = (l, i) => (i < 0 ? "" : U.compacter(l[i] || "")), repere = (l, i) => U.repereSansDate(v(l, i)); // liste passée par Excel : plan « 1-2 » écrit « 01-févr »
     const lots = {};
     for (const l of lignes.slice(1)) {
       const no = v(l, 0);
       if (!/^\d{1,6}$/.test(no)) continue;
-      lots[no.padStart(4, "0")] = { type: v(l, col("TYPE")), principal: v(l, col("PRIN")), bt: v(l, col("BA")), etage: v(l, col("ET")), escalier: v(l, col("ES")),
-        porte: v(l, col("PORTE")), plan: v(l, col("NOPLAN")), coproprietaire: v(l, cp) };
+      lots[no.padStart(4, "0")] = { type: v(l, col("TYPE")), principal: v(l, col("PRIN")), bt: repere(l, col("BA")), etage: v(l, col("ET")), escalier: repere(l, col("ES")),
+        porte: repere(l, col("PORTE")), plan: repere(l, col("NOPLAN")), coproprietaire: v(l, cp) };
     }
     return { lots };
   };

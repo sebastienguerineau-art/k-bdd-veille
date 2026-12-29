@@ -40,6 +40,19 @@
     return dec.length >= e ? String(Math.round(Number(`${m[1]}.${dec}E${e}`))).padStart(14, "0") : `${m[1]}${dec ? `.${dec}` : ""}E+${e}`;
   };
 
+  const MOIS_EXCEL = { janv: 1, fevr: 2, mars: 3, avr: 4, mai: 5, juin: 6, juil: 7, aout: 8, sept: 9, oct: 10, nov: 11, dec: 12 };
+  /** Repère (n° de plan, porte…) qu'Excel a pris pour une date en enregistrant un CSV, rendu tel qu'il était écrit : « 01-févr » → « 1-2 »,
+      « janv-25 » → « 1-25 », « 01/02/2003 » → « 1-2-3 ». Tout autre texte est rendu inchangé. */
+  U.repereSansDate = (v) => {
+    const s = U.compacter(v), t = U.sansAccents(s).toLowerCase().replace(/\./g, "");
+    let m = t.match(/^(\d{1,2})[- ]([a-z]{3,4})$/);
+    if (m && MOIS_EXCEL[m[2]]) return `${Number(m[1])}-${MOIS_EXCEL[m[2]]}`;
+    m = t.match(/^([a-z]{3,4})[- ](\d{2})$/);
+    if (m && MOIS_EXCEL[m[1]]) return `${MOIS_EXCEL[m[1]]}-${m[2]}`;
+    m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    return m ? `${Number(m[1])}-${Number(m[2])}-${Number(m[3]) % 100}` : s;
+  };
+
   // ------------------------------------------------------------------ nombres
   U.nombreFr = (v) => {
     if (v === null || v === undefined) return null;
