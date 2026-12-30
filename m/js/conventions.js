@@ -139,8 +139,9 @@
     if (e) f.engagement = e; else delete f.engagement;
     return f;
   };
-  /** N° d'engagement d'une facture : celui imprimé dans le bloc du destinataire (il a pu être corrigé dans Facture manuelle), sinon celui du certificat de dépôt. */
-  M.engagementFacture = (f) => { const l = (f.destinataire || []).find((x) => x.startsWith(LIGNE_ENGAGEMENT)); return l ? l.slice(LIGNE_ENGAGEMENT.length).trim() : (f.chorus || {}).deposee_le ? f.engagement || "" : ""; };
+  /** N° d'engagement d'une facture : celui imprimé dans le bloc du destinataire (il a pu être corrigé dans Facture manuelle), sinon celui du certificat de dépôt ;
+      appel de fonds (js/depots-chorus.js, sans bloc destinataire) : son champ engagement. */
+  M.engagementFacture = (f) => { const l = (f.destinataire || []).find((x) => x.startsWith(LIGNE_ENGAGEMENT)); return l ? l.slice(LIGNE_ENGAGEMENT.length).trim() : !f.destinataire || (f.chorus || {}).deposee_le ? f.engagement || "" : ""; };
   /** Dernier n° d'engagement utilisé : {engagement, numero (de la facture), date} ou null ; sauf : facture à ne pas compter. */
   M.dernierEngagement = (c, sauf = null) => {
     const p = M.conventionCopro(c) || {}, l = [...(p.avant || []).map((f) => ({ engagement: f.engagement, numero: f.numero, date: f.date })),
