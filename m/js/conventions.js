@@ -2,8 +2,9 @@
    indemnité de départ × indice INSEE du coût de la construction (ICC) du trimestre de référence de l'année précédente ÷ indice de départ,
    arrondie à l'euro inférieur. Facture au 1er janvier au nom de la copro, à déposer sur Chorus Pro (occupant public), puis règlement.
    Données : réglages dans le process de la copro {type: "convention", nom, destinataire: [lignes], siret, objet, debut, base, trimestre_base, indice_base,
-   facturee_jusqua, code_service, siret_fournisseur, mail, iban, avant: [{numero, date, annees, total, deposee_le, engagement}] (factures d'avant K-BDD)} ;
-   factures dans S.db.factures (factures manuelles) avec leur suivi {convention: {nom, annees}, engagement, chorus: {deposee_le}, reglee_le} ;
+   facturee_jusqua, code_service, siret_fournisseur (le cabinet : structure choisie au dépôt), mail, iban, avant: [{numero, date, annees, total, deposee_le,
+   engagement, fournisseur}] (factures d'avant K-BDD)} ;
+   factures dans S.db.factures (factures manuelles) avec leur suivi {convention: {nom, annees}, engagement, chorus: {deposee_le, fournisseur}, reglee_le} ;
    indices S.db.icc = {valeurs (INSEE), saisis, lu_le}. Le n° d'engagement est donné par l'occupant public pour chaque facture : jamais repris d'office.
    Fonctions pures, testées (tests/conventions.test.js) ; écran : js/vues-conventions.js. Publié avec le mobile : aucun nom d'occupant ici. */
 (function (K) {
@@ -60,6 +61,8 @@
     if (n.startsWith("356000000") && [...n].reduce((t, d) => t + Number(d), 0) % 5 === 0) return true;
     return [...n].reduce((t, d, i) => { const v = Number(d) * (i % 2 ? 1 : 2); return t + (v > 9 ? v - 9 : v); }, 0) % 10 === 0;
   };
+  /** « 732 829 320 00074 » */
+  M.siretLisible = (s) => String(s || "").replace(/\D/g, "").replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, "$1 $2 $3 $4");
   /** Réglages manquants ou faux : liste de textes, vide si la convention peut être facturée. */
   M.erreursConvention = (p) => {
     const err = [];
@@ -68,7 +71,7 @@
     if (!(Number(p.base) > 0)) err.push("indemnité initiale");
     if (!RE_TRIMESTRE.test(p.trimestre_base || "")) err.push("trimestre de l'indice initial");
     if (!(Number(p.indice_base) > 0)) err.push("valeur de l'indice initial");
-    if (p.siret_fournisseur && !M.siretValide(p.siret_fournisseur)) err.push("SIRET du fournisseur (14 chiffres, clé fausse)");
+    if (p.siret_fournisseur && !M.siretValide(p.siret_fournisseur)) err.push("votre SIRET (14 chiffres, clé fausse)");
     return err;
   };
 
@@ -144,33 +147,52 @@
       ...M.facturesConvention(c).filter((f) => f !== sauf).map((f) => ({ engagement: M.engagementFacture(f), numero: f.numero, date: f.date_doc }))].filter((x) => x.engagement);
     return l.sort((a, b) => String(a.date).localeCompare(String(b.date))).pop() || null;
   };
-  /** Mail à l'occupant : demande du n° d'engagement de la facture à venir. */
-  M.mailEngagement = (c, p, { annees, total }, dernier = M.dernierEngagement(c)) => ({ a: p.mail || "", objet: `${M.nomConvention(p)} - facture ${M.listeAnnees(annees)} : n° d'engagement`,
-    corps: ["Bonjour,", "", `Nous allons déposer sur Chorus Pro la facture de l'indemnité d'occupation ${M.listeAnnees(annees)} due à la copropriété ${c.nom} (${p.objet || M.nomConvention(p)}), d'un montant de ${U.euro(total)}.`, "",
-      `Pourriez-vous nous communiquer le n° d'engagement à indiquer${dernier ? ` (celui de la facture précédente était ${dernier.engagement})` : ""} ?`, "", "Merci d'avance."].join("\n") });
+  /** SIRET sous lequel la dernière facture a été déposée sur Chorus Pro (certificat de dépôt, ou facture d'avant K-BDD) ; "" s'il n'est pas connu. */
+  M.dernierFournisseur = (c) => {
+    const p = M.conventionCopro(c) || {}, l = [...(p.avant || []).map((f) => ({ s: f.fournisseur, date: f.deposee_le || f.date })),
+      ...M.facturesConvention(c).map((f) => ({ s: (f.chorus || {}).fournisseur, date: (f.chorus || {}).deposee_le }))].filter((x) => x.s);
+    return (l.sort((a, b) => String(a.date).localeCompare(String(b.date))).pop() || {}).s || "";
+  };
+  /** Le cabinet dépose sous un autre SIRET que la dernière fois : l'ancien, sinon "" (occupant à prévenir : son engagement est lié au SIRET du fournisseur). */
+  M.ancienFournisseur = (c) => { const p = M.conventionCopro(c) || {}, avant = M.dernierFournisseur(c); return p.siret_fournisseur && avant && avant !== p.siret_fournisseur ? avant : ""; };
+  /** Mail à l'occupant : demande du n° d'engagement de la facture à venir ; annonce le nouveau SIRET du cabinet, s'il a changé depuis le dernier dépôt. */
+  M.mailEngagement = (c, p, { annees, total }, dernier = M.dernierEngagement(c)) => {
+    const ancien = M.ancienFournisseur(c), iban = U.ribVersIban(M.ribCopro(c)), net = (x) => String(x || "").replace(/\s/g, ""), memeCompte = iban && p.iban && net(iban) === net(p.iban);
+    return { a: p.mail || "", objet: `${M.nomConvention(p)} - facture ${M.listeAnnees(annees)} : n° d'engagement`, corps: ["Bonjour,", "", `Nous allons déposer sur Chorus Pro la facture de l'indemnité d'occupation ${M.listeAnnees(annees)} due à la copropriété ${c.nom} (${p.objet || M.nomConvention(p)}), d'un montant de ${U.euro(total)}.`, "",
+      `Pourriez-vous nous communiquer le n° d'engagement à indiquer${dernier ? ` (celui de la facture précédente était ${dernier.engagement})` : ""} ?`, "",
+      ...(ancien ? [`Notre SIRET a changé : la facture sera déposée sous le ${M.siretLisible(p.siret_fournisseur)}, et non plus sous le ${M.siretLisible(ancien)}. Merci d'en tenir compte pour l'engagement.${memeCompte ? ` Le compte à créditer ne change pas : c'est celui de la copropriété (IBAN ${iban}).` : ""}`, ""] : []),
+      "Merci d'avance."].join("\n") };
+  };
   /** Écart entre une facture et l'indemnité calculée avec les indices connus (facture modifiée à la main, indice corrigé) ; 0 si tout concorde. */
   M.ecartFactureConvention = (p, f) => {
     const l = (f.convention.annees || []).map((a) => M.indemniteConvention(p, a));
     return l.some((x) => x.montant === null) ? 0 : U.arrondi((f.total_ht || 0) - l.reduce((t, x) => t + x.montant, 0), 2);
   };
-  /** Champs à reporter ou à vérifier au dépôt sur Chorus Pro : [[libellé, valeur, aide]]. f : facture enregistrée ; iban : compte de la copro imprimé. */
+  M.SIRET_ETAT = "11000201100044"; // unique dans Chorus Pro pour tous les services de l'État ; un établissement public a le sien
+  /** Champs à choisir ou à vérifier au dépôt sur Chorus Pro, dans l'ordre de ses écrans : [[libellé, valeur, aide]]. f : facture enregistrée ; iban : compte de
+      la copro imprimé. Références bancaires : Chorus Pro propose d'office le compte enregistré sur la structure du cabinet, s'il n'y en a qu'un. */
   M.champsChorus = (p, f, iban) => [
     ["Cadre de facturation", "A1", "dépôt par un fournisseur d'une facture"],
+    ...(p.siret_fournisseur ? [["SIRET de votre structure", String(p.siret_fournisseur).replace(/\D/g, ""), "à choisir dans la liste"]] : []),
     ["N° de la facture", f.numero, ""],
     ["Date de la facture", U.jjmmaaaa(f.date_doc), ""],
+    ...(M.engagementFacture(f) ? [["N° d'engagement", M.engagementFacture(f), ""]] : []),
+    ["Service de l'État ?", String(p.siret || "").replace(/\D/g, "") === M.SIRET_ETAT ? "Oui" : "Non", ""],
     ["SIRET du destinataire", String(p.siret || "").replace(/\D/g, ""), (p.destinataire || [])[0] || ""],
     ...(p.code_service ? [["Code service", p.code_service, ""]] : []),
-    ...(p.siret_fournisseur ? [["SIRET du fournisseur", String(p.siret_fournisseur).replace(/\D/g, ""), "celui du dernier dépôt"]] : []),
-    ...(M.engagementFacture(f) ? [["N° d'engagement", M.engagementFacture(f), ""]] : []),
+    ["Références bancaires", iban, "compte de la copro, jamais celui du cabinet ; à laisser vide s'il n'est pas proposé"],
     ["Montant HT", U.nombre(f.total_ht, 2), ""],
-    ["TVA", U.nombre(f.tva || 0, 2), f.tva ? "" : "sans TVA"],
+    ["TVA", U.nombre(f.tva || 0, 2), f.tva ? "" : "type de TVA : « Sans TVA »"],
     ["Montant à payer (TTC)", U.nombre(f.total_ttc, 2), ""],
-    ["IBAN", iban, "mode de règlement : virement"],
   ].filter((x) => x[1]);
 
   // ------------------------------------------------------------------ dépôt et règlement
-  /** Dépôt noté (ecarts : liste des écarts du certificat, vide s'il concorde ; absente si la date est saisie à la main), ou annulé si « le » est vide. */
-  M.noterDepotChorus = (f, le, ecarts = null) => { if (le) f.chorus = { deposee_le: le, ...(ecarts ? { certificat: true, ...(ecarts.length ? { ecarts } : {}) } : {}) }; else delete f.chorus; return f; };
+  /** Dépôt noté (ecarts : liste des écarts du certificat, vide s'il concorde ; absente si la date est saisie à la main ; fournisseur : SIRET du déposant),
+      ou annulé si « le » est vide. */
+  M.noterDepotChorus = (f, le, ecarts = null, fournisseur = "") => {
+    if (le) f.chorus = { deposee_le: le, ...(ecarts ? { certificat: true, ...(ecarts.length ? { ecarts } : {}) } : {}), ...(fournisseur ? { fournisseur } : {}) }; else delete f.chorus;
+    return f;
+  };
   /** Certificat de dépôt de Chorus Pro (texte du PDF) -> {date, numero, fournisseur, destinataire, montant, engagement} ; null si ce n'en est pas un. */
   M.lireCertificatChorus = (texte) => {
     const t = String(texte || "").replace(/\s+/g, " "), lu = (re, k = 1) => ((t.match(re) || [])[k] || "").trim(), d = t.match(/Certificat de d[ée]p[ôo]t du (\d{2})\/(\d{2})\/(\d{4})/i);
@@ -183,13 +205,14 @@
     U.normaliser(cert.numero) !== U.normaliser(f.numero) ? `facture n° ${cert.numero || "?"} au lieu de ${f.numero}` : "",
     cert.montant !== null && Math.abs(cert.montant - f.total_ttc) >= 0.005 ? `montant de ${U.euro(cert.montant)} au lieu de ${U.euro(f.total_ttc)}` : "",
     cert.destinataire && cert.destinataire !== String(p.siret || "").replace(/\D/g, "") ? `destinataire ${cert.destinataire} au lieu de ${p.siret}` : "",
+    cert.fournisseur && p.siret_fournisseur && cert.fournisseur !== p.siret_fournisseur ? `déposée sous le SIRET ${M.siretLisible(cert.fournisseur)} au lieu du ${M.siretLisible(p.siret_fournisseur)}` : "",
     M.engagementFacture(f) && cert.engagement && cert.engagement !== M.engagementFacture(f) ? `engagement ${cert.engagement} au lieu de ${M.engagementFacture(f)}` : ""].filter(Boolean);
   /** Réponse de l'annuaire des entreprises (API publique, répertoire SIRENE) -> {siret, nom, ouvert, ferme_le} ; null si le SIRET n'y est pas. */
   M.lireEtatSiret = (json, siret) => {
     const n = String(siret || "").replace(/\D/g, "");
     for (const r of (json && json.results) || []) {
       const e = [...(r.matching_etablissements || []), r.siege].find((x) => x && x.siret === n);
-      if (e) return { siret: n, nom: r.nom_complet || "", ouvert: e.etat_administratif === "A" && r.etat_administratif !== "C", ferme_le: e.date_fermeture || r.date_fermeture || "" };
+      if (e) return { siret: n, nom: String(r.nom_complet || "").replace(/^(.+) \(\1\)$/, "$1"), ouvert: e.etat_administratif === "A" && r.etat_administratif !== "C", ferme_le: e.date_fermeture || r.date_fermeture || "" };
     }
     return null;
   };
@@ -232,4 +255,16 @@
     c.process = [...(c.process || []), { type: M.CONVENTION, ...reglages, cree_le: le }];
     return true;
   }).map((x) => x.copro);
+  /** Corrections livrées avec un ZIP : [{copro, champ, de, vers}], appliquées une seule fois et seulement si le réglage vaut encore « de » (une valeur changée
+      par l'utilisateur est gardée). SIRET du cabinet : l'ancien reste noté sur la dernière facture d'avant K-BDD. Renvoie celles qui ont changé quelque chose. */
+  M.corrigerConventions = (liste, le = U.aujourdhui()) => (Array.isArray(liste) ? liste : []).filter((x) => {
+    const p = x && M.conventionCopro(S.copro(x.copro)), deja = (S.db.amorces = S.db.amorces || {}), cle = `correction|${x && x.copro}|${x && x.champ}|${x && x.vers}`;
+    if (!p || deja[cle]) return false;
+    deja[cle] = le;
+    if (String(p[x.champ] || "") !== String(x.de)) return false;
+    p[x.champ] = x.vers;
+    const f = (p.avant || [])[(p.avant || []).length - 1];
+    if (x.champ === "siret_fournisseur" && f && f.deposee_le && !f.fournisseur) f.fournisseur = x.de;
+    return true;
+  });
 })(globalThis.K = globalThis.K || {});
