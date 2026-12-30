@@ -152,7 +152,7 @@
     return iso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
   };
   U.MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
-  U.dateLongue = (isoDate) => (isoDate ? `${Number(isoDate.slice(8, 10))} ${U.MOIS[Number(isoDate.slice(5, 7)) - 1]} ${isoDate.slice(0, 4)}` : "");
+  U.dateLongue = (isoDate) => (isoDate ? `${Number(isoDate.slice(8, 10)) === 1 ? "1er" : Number(isoDate.slice(8, 10))} ${U.MOIS[Number(isoDate.slice(5, 7)) - 1]} ${isoDate.slice(0, 4)}` : "");
   U.horodatage = () => new Date().toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 
   // ------------------------------------------------------------------ fichiers texte

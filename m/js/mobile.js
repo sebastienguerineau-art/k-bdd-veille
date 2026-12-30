@@ -59,6 +59,7 @@
     if (med && med.a_relancer) p.push({ niveau: "alerte", titre: `${med.a_relancer} mise(s) en demeure à relancer`, detail: "envoyées depuis plus de 30 jours sans baisse du solde", lien: "#/relances?f=relancer" });
     if (M.rappelsProtocoles) M.rappelsProtocoles(auj, dans).forEach((r) => p.push({ niveau: r.niveau, titre: r.titre, detail: r.detail, lien: r.p ? `#/copro/${encodeURIComponent(r.p.copro)}` : "#/relances?vue=protocoles" }));
     if (M.rappelsEtatsDates) M.rappelsEtatsDates(auj, (e) => dans(e)).forEach((r) => p.push({ niveau: r.niveau, titre: r.titre, detail: r.detail, lien: r.x && r.x.e ? `#/copro/${encodeURIComponent(r.x.e.copro)}` : "#/agenda" }));
+    if (M.rappelsConventions) M.rappelsConventions(auj, (c) => M.dansPortefeuille(c, pf)).forEach((r) => p.push({ niveau: r.niveau, titre: r.titre, detail: r.detail, lien: `#/copro/${encodeURIComponent(r.copro)}` }));
     if (M.echeancesJournee) M.echeancesJournee(auj, pf).forEach((x) => p.push({ niveau: x.retard ? "attention" : "info",
       titre: `${x.retard ? `Échéance du ${U.jjmmaaaa(x.date)}` : "Aujourd'hui"} : ${x.copro ? `${x.copro} · ` : ""}${x.titre}`, detail: x.detail || "", lien: x.copro ? `#/copro/${encodeURIComponent(x.copro)}` : "#/agenda" }));
     const rg = M.rappelBalanceGenerale && M.rappelBalanceGenerale(auj);
@@ -259,6 +260,13 @@
     const prC = M.listeProtocoles ? M.listeProtocoles(auj, (p) => p.copro === c.numero) : [];
     const protocolesC = prC.length ? `<ul class="m-liste compacte">${prC.map((x) => { const [cls, lib] = ETAT_PROTOCOLE[x.statut] || ["neutre", x.statut || "—"];
       return `<li><span class="m-txt"><b>${h(x.nom || x.cle)}</b><small>${x.payees} / ${x.nb} payées · reste ${U.euro(x.restant)}${x.prochaine ? ` · prochaine le ${U.jjmmaaaa(x.prochaine.date)}` : ""}</small></span>${pastille(cls, lib)}</li>`; }).join("")}</ul>` : "";
+    // convention d'occupation : indemnité à venir, factures, dépôt et règlement (la facture se prépare sur le PC)
+    const pConv = M.conventionCopro ? M.conventionCopro(c) : null, sc2 = pConv && !M.erreursConvention(pConv).length ? M.suiviConvention(c, auj) : null;
+    const ETAT_CV = { a_deposer: ["retard", "à déposer"], deposee: ["info", "règlement attendu"], non_reglee: ["alerte", "pas réglée"], reglee: ["ok", "réglée"] };
+    const convention = sc2 ? `${ligne(`Indemnité ${M.listeAnnees(sc2.prochaine.annees)}`, sc2.prochaine.total === null ? `indice du ${M.libelleTrimestre(sc2.prochaine.manquants[0])} attendu` : `<b>${U.euro(sc2.prochaine.total)}</b> ${["a_faire", "en_retard"].includes(sc2.prochaine.etat) ? pastille(sc2.prochaine.etat === "en_retard" ? "alerte" : "retard", "facture à établir") : ""}`)}
+      ${sc2.prochaine.total === null ? "" : ligne("Calcul", sc2.prochaine.lignes.map((l) => `<small>${h(M.calculConvention(pConv, l))}</small>`).join("<br>"))}
+      ${sc2.factures.length ? `<ul class="m-liste compacte">${sc2.factures.slice(-3).reverse().map((f) => `<li><span class="m-txt"><b>${h(f.numero)}</b><small>${M.listeAnnees(f.convention.annees)} · ${U.euro(f.total_ttc)}${f.reglee_le ? ` · réglée le ${U.jjmmaaaa(f.reglee_le)}` : (f.chorus || {}).deposee_le ? ` · déposée le ${U.jjmmaaaa(f.chorus.deposee_le)}` : ""}</small></span>${pastille(...ETAT_CV[M.etatFactureConvention(f, auj)])}</li>`).join("")}</ul>` : ligne("Déjà facturée", `jusqu'à ${sc2.derniere}`)}
+      <p class="m-muted">La facture et son dépôt se préparent sur le PC.</p>` : "";
     const nbEnergie = ((M.pdlCopro ? (() => { try { return M.pdlCopro(c).pdl.length; } catch (e) { return 0; } })() : 0) + (c.sous_compteurs || []).length);
     const contacts = S.db.contacts.filter((x) => x.copro === c.numero);
     const copros = contacts.length ? `<input type="search" class="m-cherche petit" id="m-cherche-cp" placeholder="Chercher un copropriétaire…">
@@ -278,6 +286,7 @@
       ${section("Débiteurs mis en demeure", debiteurs, false, medC.length ? ` <span class="m-n ${medC.some((l) => l.a_relancer) ? "alerte" : ""}">${medC.length}</span>` : "")}
       ${section("États datés en cours", etatsDates, ed.some((x) => x.statut === "en_retard"), ed.length ? ` <span class="m-n">${ed.length}</span>` : "")}
       ${section("Protocoles d'accord", protocolesC, false, prC.length ? ` <span class="m-n">${prC.length}</span>` : "")}
+      ${section(h(M.nomConvention ? M.nomConvention(pConv) : ""), convention, !!sc2 && (sc2.ouvertes.length > 0 || ["a_faire", "en_retard"].includes(sc2.prochaine.etat)))}
       ${section("Mandat de syndic", mandat, ctl.a_renouveler || ctl.expire)}
       ${section("Registre des copropriétés", registre, k && k.statut === "alerte", k && k.statut === "alerte" ? ' <span class="m-n alerte">!</span>' : "")}
       ${section("Banque", banque, st !== "ok")}

@@ -703,7 +703,7 @@
   const ajouterMois = (iso, n) => { const d = new Date(`${iso.slice(0, 7)}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
   const finMois = (m) => { const d = new Date(`${ajouterMois(m, 1)}-01T12:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
   /** Types d'échéances du calendrier repris tels quels dans Ma journée (les autres ont leur propre rappel : synthèses, balance, EDF, OPERAT,
-      états datés, registre) : relevé mensuel et rapprochements CIC, reportings et relevés de sous-compteurs, fin de mandat. */
+      états datés, conventions, registre) : relevé mensuel et rapprochements CIC, reportings et relevés de sous-compteurs, fin de mandat. */
   M.TYPES_JOURNEE = ["rappro", "process", "mandat"];
   /** Échéances du calendrier pour Ma journée : celles du jour, et celles des 3 derniers jours encore « à faire ». */
   M.echeancesJournee = (aujourdhui = U.aujourdhui(), portefeuille = "") => {
@@ -714,7 +714,7 @@
   };
   M.TYPES_CALENDRIER = {
     cloture: "Clôture d'exercice", synthese: "Synthèse des comptes", ag: "AG : approbation des comptes", process: "Reporting à récupérer",
-    mandat: "Fin de mandat de syndic", etat_date: "État daté (vente d'un lot)", registre: "Registre des copropriétés", edf: "Consommations EDF", balance: "Balance générale", operat: "Déclaration OPERAT", rappro: "Rapprochements bancaires",
+    mandat: "Fin de mandat de syndic", etat_date: "État daté (vente d'un lot)", convention: "Convention d'occupation à facturer", registre: "Registre des copropriétés", edf: "Consommations EDF", balance: "Balance générale", operat: "Déclaration OPERAT", rappro: "Rapprochements bancaires",
   };
   /** Échéances de « debut » (AAAA-MM) sur « nbMois » mois, pour le portefeuille : [{date, mois, type, titre, detail, copro, comptable, statut, lien}].
       Synthèse : le mois suivant la clôture ; AG : au plus tard 6 mois après la clôture (approbation des comptes). */
@@ -772,6 +772,8 @@
     }
     // états datés : date de préparation et signature de la vente
     if (M.evenementsEtatsDates) for (const x of M.evenementsEtatsDates(aujourdhui, (e) => { const c = S.copro(e.copro); return !c || M.dansPortefeuille(c, portefeuille); })) ajouter(x);
+    // conventions d'occupation : facture du 1er janvier
+    if (M.evenementsConventions) for (const x of M.evenementsConventions(aujourdhui, (c) => M.dansPortefeuille(c, portefeuille))) ajouter(x);
     return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || String(a.copro || "").localeCompare(String(b.copro || "")));
   };
   /** Fichier iCalendar (Outlook) des échéances : une journée entière par échéance. */
