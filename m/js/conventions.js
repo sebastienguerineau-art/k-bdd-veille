@@ -183,7 +183,7 @@
     ...(p.code_service ? [["Code service", p.code_service, ""]] : []),
     ["Références bancaires", iban, "compte de la copro, jamais celui du cabinet ; à laisser vide s'il n'est pas proposé"],
     ["Montant HT", U.nombre(f.total_ht, 2), ""],
-    ["TVA", U.nombre(f.tva || 0, 2), f.tva ? "" : "type de TVA : « Sans TVA »"],
+    ["TVA", U.nombre(f.tva || 0, 2), f.tva ? "détail par taux exigé, sauf type « Exonéré » ou « Sans TVA »" : "type de TVA : « Sans TVA »"],
     ["Montant à payer (TTC)", U.nombre(f.total_ttc, 2), ""],
   ].filter((x) => x[1]);
 

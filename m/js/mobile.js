@@ -268,13 +268,21 @@
       ${sc2.prochaine.total === null ? "" : ligne("Calcul", sc2.prochaine.lignes.map((l) => `<small>${h(M.calculConvention(pConv, l))}</small>`).join("<br>"))}
       ${sc2.factures.length ? `<ul class="m-liste compacte">${sc2.factures.slice(-3).reverse().map((f) => `<li><span class="m-txt"><b>${h(f.numero)}</b><small>${M.listeAnnees(f.convention.annees)} · ${U.euro(f.total_ttc)}${f.reglee_le ? ` · réglée le ${U.jjmmaaaa(f.reglee_le)}` : (f.chorus || {}).deposee_le ? ` · déposée le ${U.jjmmaaaa(f.chorus.deposee_le)}` : ""}</small></span>${pastille(...ETAT_CV[M.etatFactureConvention(f, auj)])}</li>`).join("")}</ul>` : ligne("Déjà facturée", `jusqu'à ${sc2.derniere}`)}
       <p class="m-muted">La facture et son dépôt se préparent sur le PC.</p>` : "";
-    // appels de fonds à déposer sur Chorus Pro ou Freedz : état du trimestre et du précédent (le dépôt se fait sur le PC)
+    // documents à déposer sur Chorus Pro et sur Freedz : une rubrique par plateforme, état du trimestre et du précédent (le dépôt se fait sur le PC)
     const ETAT_DC = { attendu: ["neutre", "appel attendu"], a_deposer: ["retard", "à déposer"], attendre: ["info", "rien à payer"], apres_ag: ["info", "après l'AG"], deposee: ["ok", "déposé"], deja: ["ok", "déjà déposé"], sans_appel: ["neutre", "pas d'appel"] };
-    const tdc = M.trimestreChorus ? M.trimestreChorus(auj) : "", dcs = tdc && M.destinatairesChorus((x) => x.numero === c.numero).length ? [tdc, M.trimestreDe(U.decalerJours(M.debutTrimestre(tdc), -1))].map((t) => [t, M.suiviChorus(t, (x) => x.numero === c.numero).filter((l) => l.d && (t === tdc || l.a || l.etat === "deja"))]) : [];
-    const autresDc = tdc && M.autresTrimestres ? M.autresTrimestres(tdc, (x) => x.numero === c.numero).filter((l) => !dcs.some(([t]) => t === l.a.trimestre)) : []; // travaux dont l'échéance est plus loin
-    for (const l of autresDc) { const g = dcs.find(([t]) => t === l.a.trimestre); if (g) g[1].push(l); else dcs.push([l.a.trimestre, [l]]); }
-    const depots = dcs.map(([t, l]) => (l.length ? `<p class="m-muted">${M.libelleTrimestre(t)}</p><ul class="m-liste compacte">${l.map((x) => `<li><span class="m-txt"><b>${h(x.d.nom)}</b><small>${h([M.nomPlateforme(x.d), x.a ? (M.genreAppel(x.a) === "trimestriel" ? "" : `${M.libelleAppel(x.a)}${M.appelTravaux(x.a) && x.a.echeance ? `, échéance ${U.jjmmaaaa(x.a.echeance)}` : ""}`) : "appel trimestriel", x.a && M.objetAppel(x.a), x.a && x.a.numero, x.a && x.a.chorus && x.a.chorus.deposee_le ? `${x.a.chorus.declare ? "déjà déposé, noté" : "déposé"} le ${U.jjmmaaaa(x.a.chorus.deposee_le)}` : ""].filter(Boolean).join(" · "))}</small></span>
-      <span class="m-montant">${x.a ? `<b>${U.euro(x.a.total_ttc)}</b>` : ""}${pastille(...(ETAT_DC[x.etat] || ["neutre", ""]))}</span></li>`).join("")}</ul>` : "")).join("");
+    const lignesDc = (l) => `<ul class="m-liste compacte">${l.map(({ d, a, etat }) => { const x = (a && a.chorus) || {}, detail = !a ? ["appel trimestriel"]
+      : [M.genreAppel(a) === "trimestriel" ? "" : `${M.libelleAppel(a)}${M.appelTravaux(a) && a.echeance ? `, échéance ${U.jjmmaaaa(a.echeance)}` : ""}`, M.objetAppel(a), a.numero, x.deposee_le ? `${x.declare ? "déjà déposé, noté" : "déposé"} le ${U.jjmmaaaa(x.deposee_le)}` : ""];
+      return `<li><span class="m-txt"><b>${h(d.nom)}</b><small>${h(detail.filter(Boolean).join(" · "))}</small></span>
+        <span class="m-montant">${a ? `<b>${U.euro(a.total_ttc)}</b>` : ""}${pastille(...(etat === "a_deposer" && a && M.avoirAppel(a) ? ["retard", "à déposer en avoir"] : ETAT_DC[etat] || ["neutre", ""]))}</span></li>`; }).join("")}</ul>`;
+    const depots = Object.entries(M.PLATEFORMES || {}).map(([pf, { titre }]) => {
+      const ici = (x) => x.numero === c.numero, t = M.trimestreChorus(auj), parTrimestre = new Map();
+      if (!M.destinatairesChorus(ici, pf).length) return "";
+      for (const q of [t, M.trimestreDe(U.decalerJours(M.debutTrimestre(t), -1))]) parTrimestre.set(q, M.suiviChorus(q, ici, auj, pf).filter((l) => l.d && (q === t || l.a || l.etat === "deja")));
+      const autres = M.autresTrimestres(t, ici, auj, pf).filter((l) => !parTrimestre.has(l.a.trimestre)); // travaux dont l'échéance est plus loin
+      for (const l of autres) parTrimestre.set(l.a.trimestre, [...(parTrimestre.get(l.a.trimestre) || []), l]);
+      const groupes = [...parTrimestre].filter(([, l]) => l.length);
+      return section(titre, groupes.map(([q, l]) => `<p class="m-muted">${M.libelleTrimestre(q)}</p>${lignesDc(l)}`).join(""), groupes.some(([, l]) => l.some((x) => x.etat === "a_deposer")));
+    }).join("");
     const nbEnergie = ((M.pdlCopro ? (() => { try { return M.pdlCopro(c).pdl.length; } catch (e) { return 0; } })() : 0) + (c.sous_compteurs || []).length);
     const contacts = S.db.contacts.filter((x) => x.copro === c.numero);
     const copros = contacts.length ? `<input type="search" class="m-cherche petit" id="m-cherche-cp" placeholder="Chercher un copropriétaire…">
@@ -295,7 +303,7 @@
       ${section("États datés en cours", etatsDates, ed.some((x) => x.statut === "en_retard"), ed.length ? ` <span class="m-n">${ed.length}</span>` : "")}
       ${section("Protocoles d'accord", protocolesC, false, prC.length ? ` <span class="m-n">${prC.length}</span>` : "")}
       ${section(h(M.nomConvention ? M.nomConvention(pConv) : ""), convention, !!sc2 && (sc2.ouvertes.length > 0 || ["a_faire", "en_retard"].includes(sc2.prochaine.etat)))}
-      ${section("Dépôts des appels de fonds", depots, dcs.some(([, l]) => l.some((x) => x.etat === "a_deposer")))}
+      ${depots}
       ${section("Mandat de syndic", mandat, ctl.a_renouveler || ctl.expire)}
       ${section("Registre des copropriétés", registre, k && k.statut === "alerte", k && k.statut === "alerte" ? ' <span class="m-n alerte">!</span>' : "")}
       ${section("Banque", banque, st !== "ok")}

@@ -774,7 +774,7 @@
     if (M.evenementsEtatsDates) for (const x of M.evenementsEtatsDates(aujourdhui, (e) => { const c = S.copro(e.copro); return !c || M.dansPortefeuille(c, portefeuille); })) ajouter(x);
     // conventions d'occupation : facture du 1er janvier
     if (M.evenementsConventions) for (const x of M.evenementsConventions(aujourdhui, (c) => M.dansPortefeuille(c, portefeuille))) ajouter(x);
-    // appels de fonds à déposer sur Chorus Pro ou Freedz : premier jour du trimestre
+    // appels de fonds à déposer sur Chorus Pro et sur Freedz : premier jour du trimestre
     if (M.evenementsChorus) for (const x of M.evenementsChorus(aujourdhui, (c) => M.dansPortefeuille(c, portefeuille))) ajouter(x);
     return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || String(a.copro || "").localeCompare(String(b.copro || "")));
   };
