@@ -7,7 +7,7 @@
      appels: [{id, dest, copro, compte, trimestre, type, periode: {du, au}, numero, date_doc, total_ht, tva, total_ttc, solde (avant l'appel, négatif : créditeur),
                iban, engagement, a_verifier: [ce qui n'a pas été lu], fichier, lu_le, chorus: {deposee_le, certificat, ecarts, fournisseur}}],
      a_classer: [{id, fichier, lu}] (appels lus dont le destinataire n'est pas connu), refus: [{id, fichier, motif}] (PDF du dossier qui ne peuvent pas être rangés), lus: {"nom du PDF|taille": date} (PDF du dossier déjà traités),
-     sans_appel: {"2027-T1|<destinataire>": date} }
+     sans_appel: {"2027-T1|<destinataire>": date}, deja: {"2027-T1|<destinataire>": date} (déposé hors de K-BDD, sans son PDF ; avec le PDF : chorus.declare sur l'appel) }
    SIRET du cabinet (structure émettrice) : S.db.parametres.siret_cabinet.
    Un appel porte les mêmes champs qu'une facture (numero, date_doc, total_ttc, chorus) : les fonctions de js/conventions.js servent aux deux.
    Fonctions pures, testées (tests/depots-chorus.test.js) ; écran : js/vues-depots-chorus.js. Publié avec le mobile : aucun nom réel ici. */
@@ -21,7 +21,7 @@
   M.DC_DOSSIER = "appels-chorus"; M.DC_PDF = "pdf"; M.DC_CERTIFICATS = "certificats"; // K-BDD-Factures › appels-chorus › pdf (écrit par le flux Power Automate) et certificats
   M.PLATEFORMES = { chorus: { nom: "Chorus Pro", url: "https://chorus-pro.gouv.fr" }, freedz: { nom: "Freedz", url: "https://freedz.neovacom.fr/" } };
   const lire = (k) => (S.db.chorus || {})[k] || [];
-  const base = () => { const x = (S.db.chorus = S.db.chorus || {}); for (const k of ["destinataires", "appels", "a_classer", "refus"]) x[k] = x[k] || []; for (const k of ["lus", "sans_appel"]) x[k] = x[k] || {}; return x; };
+  const base = () => { const x = (S.db.chorus = S.db.chorus || {}); for (const k of ["destinataires", "appels", "a_classer", "refus"]) x[k] = x[k] || []; for (const k of ["lus", "sans_appel", "deja"]) x[k] = x[k] || {}; return x; };
   const chiffres = (s) => String(s || "").replace(/\D/g, ""), egal = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.005, depose = (a) => !!(a.chorus || {}).deposee_le;
   const parCopro = (a, b) => a.copro.localeCompare(b.copro) || String(a.compte || "").localeCompare(String(b.compte || ""));
   M.plateformeDe = (d) => (d && M.PLATEFORMES[d.plateforme] ? d.plateforme : "chorus");
@@ -117,6 +117,7 @@
     if (ouvert) { Object.assign(ouvert, lus); return { etat: "maj", a: ouvert, d: dest }; }
     const a = { id: S.nouvelId(), dest: dest.id, copro: lu.copro, compte: lu.compte, numero: M.numeroAppel(lu), engagement: dest.engagement || "", ...lus, lu_le: aujourdhui };
     b.appels.push(a); delete b.sans_appel[`${a.trimestre}|${dest.id}`];
+    const deja = b.deja[`${a.trimestre}|${dest.id}`]; if (deja && a.date_doc <= deja) M.declarerDepose(a, deja); // trimestre déjà déclaré déposé : son PDF arrive après coup
     return { etat: "nouveau", a, d: dest };
   };
   /** Appels en attente d'un destinataire, reclassés après l'ajout ou la modification d'un destinataire : nombre d'appels rangés. */
@@ -131,6 +132,8 @@
   M.clePdf = (f) => `${f.name}|${f.size}`;
   M.pdfDejaLu = (cle) => !!((S.db.chorus || {}).lus || {})[cle];
   M.noterPdfLu = (cle, le = U.aujourdhui()) => { base().lus[cle] = le; };
+  /** PDF effacé du dossier : le même, reçu de nouveau, sera relu. */
+  M.oublierPdf = (nom) => { const s = base().lus; for (const k of Object.keys(s)) if (k.startsWith(`${nom}|`)) delete s[k]; };
   /** PDF du dossier qui ne peut pas être rangé (appels de plusieurs copropriétaires, certificat sans appel) : signalé jusqu'à ce qu'il soit écarté. */
   M.refuserPdf = (fichier, motif) => { const b = base(); b.refus = [...b.refus.filter((x) => x.fichier !== fichier), { id: S.nouvelId(), fichier, motif }]; };
   M.pdfRefuses = () => lire("refus");
@@ -171,7 +174,7 @@
   M.appelDuCertificat = (cert) => {
     const l = lire("appels"), n = l.find((a) => U.normaliser(a.numero) === U.normaliser(cert.numero));
     if (n) return n;
-    const m = l.filter((a) => !depose(a) && egal(a.total_ttc, cert.montant) && (M.destinataireChorus(a.dest) || {}).siret === cert.destinataire);
+    const m = l.filter((a) => (!depose(a) || a.chorus.declare) && egal(a.total_ttc, cert.montant) && (M.destinataireChorus(a.dest) || {}).siret === cert.destinataire);
     return m.length === 1 ? m[0] : null;
   };
   /** Note le dépôt d'un appel d'après son certificat : {a, ecarts} ; null si aucun appel ne correspond. */
@@ -183,17 +186,24 @@
     M.noterDepotChorus(a, cert.date, ecarts, cert.fournisseur);
     return { a, ecarts };
   };
-  M.noterSansAppel = (t, id, oui, le = U.aujourdhui()) => { const s = base().sans_appel, k = `${t}|${id}`; if (oui) s[k] = le; else delete s[k]; };
+  const noter = (quoi, t, id, oui, le) => { const s = base()[quoi], k = `${t}|${id}`; if (oui) s[k] = le; else delete s[k]; };
+  M.noterSansAppel = (t, id, oui, le = U.aujourdhui()) => noter("sans_appel", t, id, oui, le);
+  /** Dépôt fait hors de K-BDD : pour un destinataire dont le PDF n'est pas là, ou sur un appel lu. le : date à laquelle il est noté. */
+  M.noterDejaDepose = (t, id, oui, le = U.aujourdhui()) => noter("deja", t, id, oui, le);
+  M.declarerDepose = (a, le = U.aujourdhui()) => { M.noterDepotChorus(a, le); a.chorus.declare = true; return a; };
 
   // ------------------------------------------------------------------ suivi d'un trimestre, rappels, calendrier (PC et téléphone)
-  /** Trimestre : [{d, c, a (appel ou null), etat}] ; etat d'un destinataire sans appel lu : attendu | sans_appel. Un destinataire retiré garde ses appels. */
+  /** Trimestre : [{d, c, a (appel ou null), etat}] ; etat d'un destinataire sans appel lu : attendu | sans_appel | deja (déposé hors de K-BDD). Un destinataire retiré garde ses appels. */
   M.suiviChorus = (t, dans = () => true) => {
     const dests = M.destinatairesChorus(dans), appels = lire("appels").filter((a) => a.trimestre === t && (!S.copro(a.copro) || dans(S.copro(a.copro)))), connus = new Set(dests.map((d) => String(d.id)));
-    const ligne = (a) => ({ d: M.destinataireChorus(a.dest), c: S.copro(a.copro), a, etat: M.etatAppel(a) });
-    return [...dests.flatMap((d) => { const l = appels.filter((a) => String(a.dest) === String(d.id)).sort((x, y) => x.date_doc.localeCompare(y.date_doc)); return l.length ? l.map(ligne) : [{ d, c: S.copro(d.copro), a: null, etat: ((S.db.chorus || {}).sans_appel || {})[`${t}|${d.id}`] ? "sans_appel" : "attendu" }]; }),
+    const ligne = (a) => ({ d: M.destinataireChorus(a.dest), c: S.copro(a.copro), a, etat: M.etatAppel(a) }), note = (quoi, d) => ((S.db.chorus || {})[quoi] || {})[`${t}|${d.id}`];
+    return [...dests.flatMap((d) => { const l = appels.filter((a) => String(a.dest) === String(d.id)).sort((x, y) => x.date_doc.localeCompare(y.date_doc)); return l.length ? l.map(ligne) : [{ d, c: S.copro(d.copro), a: null, etat: note("deja", d) ? "deja" : note("sans_appel", d) ? "sans_appel" : "attendu" }]; }),
       ...appels.filter((a) => !connus.has(String(a.dest))).map(ligne)];
   };
   const RESTE = ["attendu", "a_deposer"];
+  /** Appels d'un trimestre pas encore notés déposés (y compris ceux qui attendent un solde à payer) ; tout noter comme déjà déposé : leur nombre. */
+  M.resteTrimestre = (t, dans = () => true) => M.suiviChorus(t, dans).filter((l) => l.d && [...RESTE, "attendre"].includes(l.etat));
+  M.toutDejaDepose = (t, le = U.aujourdhui(), dans = () => true) => { const l = M.resteTrimestre(t, dans); l.forEach((x) => (x.a ? M.declarerDepose(x.a, le) : M.noterDejaDepose(t, x.d.id, true, le))); return l.length; };
   /** Appels déjà lus d'un trimestre précédent, pas encore déposés. */
   M.retardsChorus = (t, dans = () => true) => lire("appels").filter((a) => { const c = S.copro(a.copro); return a.trimestre < t && c && !c.perdue && dans(c) && M.destinataireChorus(a.dest) && M.etatAppel(a) === "a_deposer"; });
   const pluriel = (n, un, des) => `${n} ${n > 1 ? des : un}`;
@@ -221,7 +231,8 @@
     });
   };
   /** Dernier dépôt d'un destinataire : dans K-BDD, sinon la date reprise à la mise en place. */
-  M.dernierDepotChorus = (d) => lire("appels").filter((a) => String(a.dest) === String(d.id)).map((a) => (a.chorus || {}).deposee_le).filter(Boolean).sort().pop() || d.dernier_depot || "";
+  M.dernierDepotChorus = (d) => [...lire("appels").filter((a) => String(a.dest) === String(d.id)).map((a) => (a.chorus || {}).deposee_le), ...Object.entries((S.db.chorus || {}).deja || {}).filter(([k]) => k.endsWith(`|${d.id}`)).map(([, le]) => le)]
+    .filter(Boolean).sort().pop() || d.dernier_depot || "";
 
   // ------------------------------------------------------------------ destinataires livrés avec un ZIP (js/amorce.js, jamais dans le dépôt)
   /** {siret_cabinet, destinataires} ajoutés une seule fois, sans toucher à ce qui existe ; renvoie les copros complétées. */
