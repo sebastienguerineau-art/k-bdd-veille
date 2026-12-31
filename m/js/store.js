@@ -211,6 +211,7 @@
     S.db.veille = Object.assign({ suivi: {}, manuels: [], mots_cles: "" }, S.db.veille);
     // listes des lots passées par Excel : un n° de plan « 1-2 » y était devenu une date (« 01-févr »)
     for (const l of Object.values(S.db.lots_liste || {})) for (const x of Object.values(l.lots || {})) for (const k of ["plan", "porte", "escalier", "bt"]) if (x[k]) x[k] = U.repereSansDate(x[k]);
+    if (K.M && K.M.reprendreNumerosAppels && K.M.reprendreNumerosAppels()) S.aEnregistrer = true; // appels travaux numérotés comme l'appel trimestriel
     if (K.M && K.M.reparerFacturesEdf && K.M.reparerFacturesEdf()) S.aEnregistrer = true; // n° de compteur arrondis par Excel dans les factures EDF
   };
 
