@@ -678,7 +678,7 @@
     try { brouillons = await lireBrouillons(); } catch (e) { brouillons = {}; }
     S.dossier = null; // jamais d'écriture dans un dossier depuis le téléphone
     brancherTete();
-    window.addEventListener("hashchange", () => (route().espace !== document.documentElement.dataset.espace ? K.bascule.passer($("#m-espace .m-k"), afficher) : afficher())); // d'un espace à l'autre : la goutte, comme sur le PC
+    window.addEventListener("hashchange", () => (route().espace !== document.documentElement.dataset.espace ? K.bascule.passer($("#m-espace .m-k"), afficher) : afficher())); // d'un espace à l'autre : la page et les onglets glissent, comme sur le PC
     afficher();
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       navigator.serviceWorker.register("sw-mobile.js").then((r) => r.update()).catch(() => {});

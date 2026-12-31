@@ -159,7 +159,7 @@ body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", R
   -webkit-tap-highlight-color: transparent; transition: transform .45s var(--ressort); }
 .m-logo:active { transform: scale(.95); }
 .m-logo:focus-visible { outline: 3px solid #9dc8e7; outline-offset: 2px; border-radius: 13px; }
-:root { --logo-barre: #9dc8e7; } :root[data-espace="gerance"] { --logo-barre: #fbb900; } /* barre du K, trait de l'en-tête et liseré de la goutte (js/bascule-espace.js) */
+:root { --logo-barre: #9dc8e7; } :root[data-espace="gerance"] { --logo-barre: #fbb900; } /* barre du K et trait de l'en-tête */
 .m-logo .m-k { width: 32px; height: 32px; flex: none; } .m-k .m-barre { fill: var(--logo-barre); } /* barre bleue côté Syndic, jaune côté Gérance */
 .m-logo .m-bascule { width: 17px; height: 17px; flex: none; opacity: .85; }
 #m-espace-nom { display: inline-grid; flex: none; text-align: left; } #m-espace-nom::after { content: "Gérance"; height: 0; visibility: hidden; } /* toujours la largeur de « Gérance » : rien ne se décale d'un espace à l'autre */
