@@ -331,3 +331,9 @@ a.m-note.mg-alerte { display: block; min-height: 44px; margin: 13px 0; border-co
 @media (max-width: 389px) { .m-logo { gap: 6px; padding-right: 2px; } .m-base { padding: 0 10px 0 8px; } } /* iPhone mini, SE : l'en-tête garde sa marge de 13 px */
 @media (max-width: 374px) { .m-base .m-large { display: none; } .m-segment a { font-size: 13px; } }
 @media (max-width: 340px) { .m-onglets a { font-size: 12px; } }
+
+/* comptes bancaires : recherche par RIB ou IBAN (page Copros), numéros à copier d'un appui (fiche copro) */
+#m-comptes:empty { display: none; } #m-comptes .m-note { margin: 0 0 13px; } #m-comptes .m-liste { margin-bottom: 13px; } .m-note.m-note-retard { background: var(--orange-clair); color: var(--orange); }
+.m-rang { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 13px; } .m-iban { font-variant-numeric: tabular-nums; } .m-iban mark { padding: 1px 2px; border-radius: 3px; background: var(--ciel); color: #10123c; }
+.m-filtres[hidden] { display: none; } .m-numero { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 13px; width: 100%; min-height: 52px; margin-top: 8px; padding: 8px 13px; border: 1px solid var(--bord); border-radius: 13px; background: var(--verre); color: var(--encre); font: inherit; font-size: 14px; text-align: left; font-variant-numeric: tabular-nums; }
+.m-numero small { font-size: 12px; color: var(--gris); } .m-numero span { grid-column: 1 / -1; } .m-numero i { font-size: 13px; font-style: normal; font-weight: 600; color: var(--marine); } .m-numero:active { background: rgba(157, 200, 231, .25); } .m-compte { margin: 13px 0 0; }

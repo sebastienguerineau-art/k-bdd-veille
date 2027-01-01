@@ -154,6 +154,17 @@
 
   // ------------------------------------------------------------------ liste des copros (recherche, filtres de l'accueil)
   const FILTRES = { synthese: "synthèse à faire", registre: "registre à mettre à jour", rappro: "rappro en retard", impayes: "impayés à traiter" };
+  /** Compte cherché par son RIB ou son IBAN (collé tel quel, ou quelques chiffres) : sa ligne, qui mène à la copro ; sinon ce qui ne va pas (clé fausse, compte proche, compte d'un débiteur). « » si ce n'est pas un numéro de compte. */
+  const comptesCherches = (q, coproTrouvee) => {
+    if (!M.chercherComptes) return "";
+    const lu = M.lireRechercheCompte(q); if (lu.type !== "numero" || (lu.numero.length < 6 && coproTrouvee)) return "";
+    const r = M.chercherComptes(q), d = M.direRecherche(r), L = [...r.lignes, ...r.proches], T = r.lignes.length ? [] : M.titulairesDuCompte(r.numero), MAX = 20;
+    const numero = (x, { de = 0, a = 0 }) => { let t = "", i = 0; for (const ch of M.espacerIban(x.iban) || x.rib) { const n = ch !== " ", dans = n && i >= de && i < a; t += dans ? `<mark>${ch}</mark>` : h(ch); if (n) i++; } return t.replace(/<\/mark><mark>/g, "").replace(/<\/mark> <mark>/g, " "); };
+    const qui = (t) => `<p class="m-note">Compte de <b>${h(t.nom || "?")}</b>${t.vers.slice(0, 3).map((v) => `<br>${h(v.quoi)} ${U.euro(v.montant)}${v.copro ? `, copro <a href="#/copro/${h(v.copro)}">${h(v.copro)}</a>` : ""} le ${U.jjmmaaaa(v.date)}`).join("")}</p>`;
+    return `${d && d.ton !== "ok" && !(T.length && !r.proches.length) ? `<p class="m-note ${d.ton === "retard" ? "m-note-retard" : ""}">${h(d.texte)}</p>` : ""}${T.map(qui).join("")}
+      ${L.length ? `<ul class="m-liste m-comptes">${L.slice(0, MAX).map((l) => { const x = l.x, corps = `<span class="m-num">${h(x.copro || "—")}</span><span class="m-txt"><b>${h(x.nom || x.libelle || M.NATURES_COMPTE[x.nature])}</b><small>${h([x.nom !== M.NATURES_COMPTE[x.nature] && M.NATURES_COMPTE[x.nature], x.nature === "courant" || x.nature === "livret" || !x.nom ? "" : x.libelle, l.texte].filter(Boolean).join(" · "))}</small><small class="m-iban">${numero(x, l)}</small></span>`;
+        return `<li>${x.base ? `<a href="#/copro/${encodeURIComponent(x.copro)}">${corps}</a>` : `<span class="m-rang">${corps}</span>`}</li>`; }).join("")}</ul>${L.length > MAX ? `<p class="m-muted">${L.length - MAX} autre(s) compte(s) : tapez plus de chiffres.</p>` : ""}` : ""}`;
+  };
   const vueCopros = (params) => {
     const f = FILTRES[params.f] ? params.f : "", pf = portefeuille();
     let liste = params.tout ? S.copros() : coprosPf();
@@ -162,7 +173,8 @@
     if (f === "rappro") { const s = new Set(M.listeCopros().filter((c) => ["retard", "alerte"].includes(c.rappro_statut)).map((c) => c.numero)); liste = liste.filter((c) => s.has(c.numero)); }
     if (f === "impayes") liste = liste.filter((c) => S.db.impayes.some((i) => i.copro === c.numero && !["Régularisé", "Traité"].includes(i.statut)) || (S.db.incidents_bq || []).some((i) => i.copro === c.numero && !["Régularisé", "Traité"].includes(i.statut)));
     return `<h1 class="m-h1">Copros${f ? ` <small class="m-muted">${h(FILTRES[f])}</small>` : ""}</h1>
-      <input type="search" id="m-cherche" class="m-cherche" placeholder="N°, nom, adresse, ville…" aria-label="Chercher une copro" autocomplete="off" value="${h(params.q || "")}">
+      <input type="search" id="m-cherche" class="m-cherche" placeholder="N°, nom, adresse, RIB ou IBAN…" aria-label="Chercher une copro, un RIB ou un IBAN" autocomplete="off" value="${h(params.q || "")}">
+      <div id="m-comptes" aria-live="polite"></div>
       <div class="m-filtres">${f ? `<a class="m-puce actif" href="#/copros">${h(FILTRES[f])} ✕</a>` : ""}
         <a class="m-puce ${params.tout ? "actif" : ""}" href="${params.tout ? "#/copros" : "#/copros?tout=1"}">${params.tout ? "toutes les copros ✕" : "toutes les copros (actives ou non)"}</a></div>
       <ul class="m-liste" id="m-copros">${liste.map((c) => `<li data-texte="${h(U.normaliser(`${c.numero} ${c.nom} ${c.adresse} ${c.ville}`))}"><a href="${lienCopro(c)}">
@@ -171,7 +183,11 @@
   };
   const brancherCopros = () => {
     const champ = $("#m-cherche");
-    const filtrer = () => { const q = U.normaliser(champ.value); $$("#m-copros li[data-texte]").forEach((li) => { li.hidden = !!q && !li.dataset.texte.includes(q); }); };
+    const filtrer = () => {
+      const q = U.normaliser(champ.value); let vues = 0;
+      $$("#m-copros li[data-texte]").forEach((li) => { li.hidden = !!q && !li.dataset.texte.includes(q); if (!li.hidden) vues++; });
+      const comptes = q ? comptesCherches(champ.value, vues > 0) : ""; $("#m-comptes").innerHTML = comptes; $("#m-copros").hidden = $(".m-filtres").hidden = !!comptes && !vues;
+    };
     champ.addEventListener("input", filtrer); filtrer();
   };
 
@@ -201,8 +217,10 @@
         ${k.alertes.length ? `<ul class="m-puces">${k.alertes.map((a) => `<li class="m-${a.niveau}">${h(a.texte)}</li>`).join("")}</ul>` : ""}`;
     // banque et impayés
     const r = M.rapprochementCopro(c), st = r ? M.statutRapproLigne(r) : "absent";
-    const banque = r ? `${ligne("Compte", h(r.libelle))}${ligne("Dernier relevé", `${U.jjmmaaaa(r.date_releve) || "—"} ${pastille(st === "ok" ? "ok" : "retard", st === "ok" ? "à jour" : "en retard")}`)}
-      ${ligne("Solde relevé", U.euro(r.solde_releve))}${r.ecart ? ligne("Écart", U.euro(r.ecart)) : ""}` : '<p class="m-muted">Aucun compte dans le dernier contrôle rappro.</p>';
+    const numeros = (brut) => { const x = M.coordonneesCompte(brut); return [["IBAN", x.iban && M.espacerIban(x.iban)], ["RIB", x.rib]].filter(([, t]) => t).map(([nom, t]) => `<button type="button" class="m-numero" data-m-copier="${h(t)}" data-nom="${nom}"><small>${nom}</small><i>Copier</i><span>${h(t)}</span></button>`).join(""); };
+    const cleR = r ? M.cleRib(r.rib) : "", autresComptes = M.comptesDeCopro(c.numero).filter((x) => x.cle !== cleR).map((x) => `<p class="m-muted m-compte"><b>${h(M.NATURES_COMPTE[x.nature])}</b>${x.origine === "fiche" ? " · noté dans la fiche" : x.origine === "releve" ? " · rattaché à la main" : x.rapproche ? ` · relevé du ${U.jjmmaaaa(x.rapproche)}` : ""}</p>${numeros(x.iban || x.rib)}`).join("");
+    const banque = (r ? `${ligne("Compte", h(r.libelle))}${ligne("Dernier relevé", `${U.jjmmaaaa(r.date_releve) || "—"} ${pastille(st === "ok" ? "ok" : "retard", st === "ok" ? "à jour" : "en retard")}`)}
+      ${ligne("Solde relevé", U.euro(r.solde_releve))}${r.ecart ? ligne("Écart", U.euro(r.ecart)) : ""}${numeros(r.rib)}` : '<p class="m-muted">Aucun compte courant dans le dernier contrôle rappro.</p>') + autresComptes;
     const ouverts = (l) => !["Régularisé", "Traité"].includes(l.statut);
     const imp = S.db.impayes.filter((i) => i.copro === c.numero && ouverts(i)), inc = (S.db.incidents_bq || []).filter((i) => i.copro === c.numero && ouverts(i));
     const impayes = imp.length + inc.length ? `<ul class="m-liste compacte">${[...imp.map((i) => ({ d: i.date_impaye, t: i.debiteur || "N/A", m: i.montant, s: i.statut })),
@@ -312,6 +330,9 @@
       ${section(`Copropriétaires (${contacts.length})`, copros)}`;
   };
   const brancherCopro = () => {
+    $$("[data-m-copier]").forEach((b) => b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.mCopier); message(`${b.dataset.nom} copié : ${b.dataset.mCopier}`); } catch (e) { message("Copie impossible : gardez le doigt sur le numéro pour le sélectionner.", true); }
+    }));
     const champ = $("#m-cherche-cp");
     if (champ) champ.addEventListener("input", () => { const q = U.normaliser(champ.value); $$("#m-cp li").forEach((li) => { li.hidden = !!q && !li.dataset.texte.includes(q); }); });
   };
